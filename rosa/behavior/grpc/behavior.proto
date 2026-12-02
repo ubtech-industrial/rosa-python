@@ -1,0 +1,1206 @@
+// ts2x-generated: DO NOT EDIT.
+syntax = "proto3";
+
+package rosa.behavior.grpc;
+option java_package = "rosa.behavior.grpc";
+option java_multiple_files = true;
+option java_outer_classname = "Ts2xWireSchema";
+
+service SkillExecutionGateway {
+  rpc ClearResumeIntervention (SkillExecutionGatewayClearResumeInterventionRequest) returns (SkillExecutionGatewayClearResumeInterventionResponse);
+  rpc ObserveChildStatus (SkillExecutionGatewayObserveChildStatusRequest) returns (stream SkillExecutionGatewayObserveChildStatusNotification);
+  rpc PauseChild (SkillExecutionGatewayPauseChildRequest) returns (SkillExecutionGatewayPauseChildResponse);
+  rpc ReportCheckpoint (SkillExecutionGatewayReportCheckpointRequest) returns (SkillExecutionGatewayReportCheckpointResponse);
+  rpc ReportFailed (SkillExecutionGatewayReportFailedRequest) returns (SkillExecutionGatewayReportFailedResponse);
+  rpc ReportPaused (SkillExecutionGatewayReportPausedRequest) returns (SkillExecutionGatewayReportPausedResponse);
+  rpc ReportProgress (SkillExecutionGatewayReportProgressRequest) returns (SkillExecutionGatewayReportProgressResponse);
+  rpc ReportResumeIntervention (SkillExecutionGatewayReportResumeInterventionRequest) returns (SkillExecutionGatewayReportResumeInterventionResponse);
+  rpc ReportStopped (SkillExecutionGatewayReportStoppedRequest) returns (SkillExecutionGatewayReportStoppedResponse);
+  rpc ReportSucceeded (SkillExecutionGatewayReportSucceededRequest) returns (SkillExecutionGatewayReportSucceededResponse);
+  rpc ResumeChild (SkillExecutionGatewayResumeChildRequest) returns (SkillExecutionGatewayResumeChildResponse);
+  rpc StartChild (SkillExecutionGatewayStartChildRequest) returns (SkillExecutionGatewayStartChildResponse);
+  rpc StopChild (SkillExecutionGatewayStopChildRequest) returns (SkillExecutionGatewayStopChildResponse);
+}
+
+service SkillHost {
+  rpc NotifyEStop (SkillHostNotifyEStopRequest) returns (SkillHostNotifyEStopResponse);
+  rpc PauseExecution (SkillHostPauseExecutionRequest) returns (SkillHostPauseExecutionResponse);
+  rpc RestoreExecution (SkillHostRestoreExecutionRequest) returns (SkillHostRestoreExecutionResponse);
+  rpc ResumeExecution (SkillHostResumeExecutionRequest) returns (SkillHostResumeExecutionResponse);
+  rpc StartExecution (SkillHostStartExecutionRequest) returns (SkillHostStartExecutionResponse);
+  rpc StopExecution (SkillHostStopExecutionRequest) returns (SkillHostStopExecutionResponse);
+}
+
+service SkillRegistry {
+  rpc RegisterSkills (SkillRegistryRegisterSkillsRequest) returns (SkillRegistryRegisterSkillsResponse);
+  rpc ResumeSession (SkillRegistryResumeSessionRequest) returns (SkillRegistryResumeSessionResponse);
+  rpc UnregisterSkills (SkillRegistryUnregisterSkillsRequest) returns (SkillRegistryUnregisterSkillsResponse);
+}
+
+service SkillCatalog {
+  rpc GetSkill (SkillCatalogGetSkillRequest) returns (SkillCatalogGetSkillResponse);
+  rpc ListSkillVersions (SkillCatalogListSkillVersionsRequest) returns (SkillCatalogListSkillVersionsResponse);
+  rpc ListSkills (SkillCatalogListSkillsRequest) returns (SkillCatalogListSkillsResponse);
+}
+
+service WorkflowScheduler {
+  rpc ClearWorkflowResumeIntervention (WorkflowSchedulerClearWorkflowResumeInterventionRequest) returns (WorkflowSchedulerClearWorkflowResumeInterventionResponse);
+  rpc InFlightWorkflowStatus (WorkflowSchedulerInFlightWorkflowStatusRequest) returns (stream WorkflowSchedulerInFlightWorkflowStatusNotification);
+  rpc ObserveWorkflowStatus (WorkflowSchedulerObserveWorkflowStatusRequest) returns (stream WorkflowSchedulerObserveWorkflowStatusNotification);
+  rpc PauseWorkflow (WorkflowSchedulerPauseWorkflowRequest) returns (WorkflowSchedulerPauseWorkflowResponse);
+  rpc RestoreWorkflow (WorkflowSchedulerRestoreWorkflowRequest) returns (WorkflowSchedulerRestoreWorkflowResponse);
+  rpc ResumeWorkflow (WorkflowSchedulerResumeWorkflowRequest) returns (WorkflowSchedulerResumeWorkflowResponse);
+  rpc StartWorkflow (WorkflowSchedulerStartWorkflowRequest) returns (WorkflowSchedulerStartWorkflowResponse);
+  rpc StopWorkflow (WorkflowSchedulerStopWorkflowRequest) returns (WorkflowSchedulerStopWorkflowResponse);
+}
+
+service WorkflowStore {
+  rpc ChangeEvents (WorkflowStoreChangeEventsRequest) returns (stream WorkflowStoreChangeEventsNotification);
+  rpc CreateWorkflow (WorkflowStoreCreateWorkflowRequest) returns (WorkflowStoreCreateWorkflowResponse);
+  rpc DeleteWorkflows (WorkflowStoreDeleteWorkflowsRequest) returns (WorkflowStoreDeleteWorkflowsResponse);
+  rpc GetWorkflow (WorkflowStoreGetWorkflowRequest) returns (WorkflowStoreGetWorkflowResponse);
+  rpc ListWorkflows (WorkflowStoreListWorkflowsRequest) returns (WorkflowStoreListWorkflowsResponse);
+  rpc UpdateWorkflow (WorkflowStoreUpdateWorkflowRequest) returns (WorkflowStoreUpdateWorkflowResponse);
+}
+
+message SkillExecutionGatewayReportProgressRequest {
+  string execution_id = 1;
+  string progress = 2;
+  string session_id = 3;
+}
+
+message SkillExecutionGatewayReportProgressError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    SkillHostSessionError skill_host_session_error = 4;
+    SkillReportingError skill_reporting_error = 5;
+  }
+}
+
+message SkillExecutionGatewayReportProgressResponse {
+  oneof result {
+    SkillExecutionGatewayReportProgressError error = 1;
+  }
+}
+
+message SkillExecutionGatewayReportCheckpointRequest {
+  string checkpoint = 1;
+  string execution_id = 2;
+  string session_id = 3;
+}
+
+message SkillExecutionGatewayReportCheckpointError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    SkillHostSessionError skill_host_session_error = 4;
+    SkillReportingError skill_reporting_error = 5;
+  }
+}
+
+message SkillExecutionGatewayReportCheckpointResponse {
+  oneof result {
+    SkillExecutionGatewayReportCheckpointError error = 1;
+  }
+}
+
+message SkillExecutionGatewayReportPausedRequest {
+  string execution_id = 1;
+  string session_id = 2;
+}
+
+message SkillExecutionGatewayReportPausedError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    SkillHostSessionError skill_host_session_error = 4;
+    SkillReportingError skill_reporting_error = 5;
+  }
+}
+
+message SkillExecutionGatewayReportPausedResponse {
+  oneof result {
+    SkillExecutionGatewayReportPausedError error = 1;
+  }
+}
+
+message SkillExecutionGatewayReportResumeInterventionRequest {
+  string execution_id = 1;
+  string session_id = 2;
+}
+
+message SkillExecutionGatewayReportResumeInterventionError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    SkillHostSessionError skill_host_session_error = 4;
+    SkillReportingError skill_reporting_error = 5;
+  }
+}
+
+message SkillExecutionGatewayReportResumeInterventionResponse {
+  oneof result {
+    SkillExecutionGatewayReportResumeInterventionError error = 1;
+  }
+}
+
+message SkillExecutionGatewayClearResumeInterventionRequest {
+  string execution_id = 1;
+  string session_id = 2;
+}
+
+message SkillExecutionGatewayClearResumeInterventionError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    SkillHostSessionError skill_host_session_error = 4;
+    SkillReportingError skill_reporting_error = 5;
+  }
+}
+
+message SkillExecutionGatewayClearResumeInterventionResponse {
+  oneof result {
+    SkillExecutionGatewayClearResumeInterventionError error = 1;
+  }
+}
+
+message SkillExecutionGatewayReportSucceededRequest {
+  string execution_id = 1;
+  optional string result = 2;
+  string session_id = 3;
+}
+
+message SkillExecutionGatewayReportSucceededError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    SkillHostSessionError skill_host_session_error = 4;
+    SkillReportingError skill_reporting_error = 5;
+  }
+}
+
+message SkillExecutionGatewayReportSucceededResponse {
+  oneof result {
+    SkillExecutionGatewayReportSucceededError error = 1;
+  }
+}
+
+message SkillExecutionGatewayReportFailedRequest {
+  string execution_id = 1;
+  string failure = 2;
+  string session_id = 3;
+}
+
+message SkillExecutionGatewayReportFailedError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    SkillHostSessionError skill_host_session_error = 4;
+    SkillReportingError skill_reporting_error = 5;
+  }
+}
+
+message SkillExecutionGatewayReportFailedResponse {
+  oneof result {
+    SkillExecutionGatewayReportFailedError error = 1;
+  }
+}
+
+message SkillExecutionGatewayReportStoppedRequest {
+  string execution_id = 1;
+  string session_id = 2;
+}
+
+message SkillExecutionGatewayReportStoppedError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    SkillHostSessionError skill_host_session_error = 4;
+    SkillReportingError skill_reporting_error = 5;
+  }
+}
+
+message SkillExecutionGatewayReportStoppedResponse {
+  oneof result {
+    SkillExecutionGatewayReportStoppedError error = 1;
+  }
+}
+
+message SkillExecutionGatewayStartChildRequest {
+  optional string instruction = 1;
+  string parent_execution_id = 2;
+  string session_id = 3;
+  SkillRef skill_ref = 4;
+}
+
+message SkillExecutionGatewayStartChildError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    SkillHostSessionError skill_host_session_error = 4;
+    StartChildSkillError start_child_skill_error = 5;
+  }
+}
+
+message SkillExecutionGatewayStartChildResponse {
+  oneof result {
+    SkillExecutionGatewayStartChildError error = 1;
+    SkillExecution ok = 2;
+  }
+}
+
+message SkillExecutionGatewayPauseChildRequest {
+  string child_execution_id = 1;
+  string parent_execution_id = 2;
+  string session_id = 3;
+}
+
+message SkillExecutionGatewayPauseChildError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    ChildSkillSchedulingError child_skill_scheduling_error = 4;
+    SkillHostSessionError skill_host_session_error = 5;
+  }
+}
+
+message SkillExecutionGatewayPauseChildResponse {
+  oneof result {
+    SkillExecutionGatewayPauseChildError error = 1;
+  }
+}
+
+message SkillExecutionGatewayResumeChildRequest {
+  string child_execution_id = 1;
+  string parent_execution_id = 2;
+  string session_id = 3;
+}
+
+message SkillExecutionGatewayResumeChildError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    ChildSkillSchedulingError child_skill_scheduling_error = 4;
+    SkillHostSessionError skill_host_session_error = 5;
+  }
+}
+
+message SkillExecutionGatewayResumeChildResponse {
+  oneof result {
+    SkillExecutionGatewayResumeChildError error = 1;
+  }
+}
+
+message SkillExecutionGatewayStopChildRequest {
+  string child_execution_id = 1;
+  string parent_execution_id = 2;
+  string session_id = 3;
+}
+
+message SkillExecutionGatewayStopChildError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    ChildSkillSchedulingError child_skill_scheduling_error = 4;
+    SkillHostSessionError skill_host_session_error = 5;
+  }
+}
+
+message SkillExecutionGatewayStopChildResponse {
+  oneof result {
+    SkillExecutionGatewayStopChildError error = 1;
+  }
+}
+
+message SkillExecutionGatewayObserveChildStatusRequest {
+  string child_execution_id = 1;
+  string parent_execution_id = 2;
+  string session_id = 3;
+}
+
+message SkillExecutionGatewayObserveChildStatusIssue {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    ChildSkillObservationError child_skill_observation_error = 4;
+    SkillHostSessionError skill_host_session_error = 5;
+  }
+}
+
+message SkillExecutionGatewayObserveChildStatusNotificationStale {
+  SkillExecutionGatewayObserveChildStatusIssue issue = 1;
+  optional SkillStatus last = 2;
+}
+
+message SkillExecutionGatewayObserveChildStatusNotification {
+  oneof snapshot {
+    SkillStatus current = 1;
+    SkillExecutionGatewayObserveChildStatusNotificationStale stale = 2;
+  }
+}
+
+message SkillHostStartExecutionRequest {
+  SkillExecution execution = 1;
+  string session_id = 2;
+}
+
+message SkillHostStartExecutionError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    SkillHostSessionError skill_host_session_error = 4;
+    StartSkillExecutionError start_skill_execution_error = 5;
+  }
+}
+
+message SkillHostStartExecutionResponse {
+  oneof result {
+    SkillHostStartExecutionError error = 1;
+  }
+}
+
+message SkillHostRestoreExecutionRequest {
+  SkillExecution execution = 1;
+  string session_id = 2;
+}
+
+message SkillHostRestoreExecutionError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    RestoreSkillExecutionError restore_skill_execution_error = 4;
+    SkillHostSessionError skill_host_session_error = 5;
+  }
+}
+
+message SkillHostRestoreExecutionResponse {
+  oneof result {
+    SkillHostRestoreExecutionError error = 1;
+  }
+}
+
+message SkillHostPauseExecutionRequest {
+  string execution_id = 1;
+  string session_id = 2;
+}
+
+message SkillHostPauseExecutionError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    ControlSkillExecutionError control_skill_execution_error = 4;
+    SkillHostSessionError skill_host_session_error = 5;
+  }
+}
+
+message SkillHostPauseExecutionResponse {
+  oneof result {
+    SkillHostPauseExecutionError error = 1;
+    int64 ok = 2;
+  }
+}
+
+message SkillHostResumeExecutionRequest {
+  string execution_id = 1;
+  string session_id = 2;
+}
+
+message SkillHostResumeExecutionError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    ControlSkillExecutionError control_skill_execution_error = 4;
+    SkillHostSessionError skill_host_session_error = 5;
+  }
+}
+
+message SkillHostResumeExecutionResponse {
+  oneof result {
+    SkillHostResumeExecutionError error = 1;
+  }
+}
+
+message SkillHostStopExecutionRequest {
+  string execution_id = 1;
+  string session_id = 2;
+}
+
+message SkillHostStopExecutionError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    ControlSkillExecutionError control_skill_execution_error = 4;
+    SkillHostSessionError skill_host_session_error = 5;
+  }
+}
+
+message SkillHostStopExecutionResponse {
+  oneof result {
+    SkillHostStopExecutionError error = 1;
+    int64 ok = 2;
+  }
+}
+
+message SkillHostNotifyEStopRequest {
+  EStopAction action = 1;
+  string execution_id = 2;
+  string session_id = 3;
+}
+
+message SkillHostNotifyEStopError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    ControlSkillExecutionError control_skill_execution_error = 4;
+    SkillHostSessionError skill_host_session_error = 5;
+  }
+}
+
+message SkillHostNotifyEStopResponse {
+  oneof result {
+    SkillHostNotifyEStopError error = 1;
+  }
+}
+
+message SkillRegistryRegisterSkillsRequest {
+  repeated QualifiedSkillMetadata skills = 1;
+}
+
+message SkillRegistryRegisterSkillsError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    RegisterSkillsError register_skills_error = 4;
+  }
+}
+
+message SkillRegistryRegisterSkillsResponse {
+  oneof result {
+    SkillRegistryRegisterSkillsError error = 1;
+    string ok = 2;
+  }
+}
+
+message SkillRegistryResumeSessionRequest {
+  string session_id = 1;
+}
+
+message SkillRegistryResumeSessionError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    ResumeSkillHostSessionError resume_skill_host_session_error = 4;
+  }
+}
+
+message SkillRegistryResumeSessionResponse {
+  oneof result {
+    SkillRegistryResumeSessionError error = 1;
+    string ok = 2;
+  }
+}
+
+message SkillRegistryUnregisterSkillsRequest {
+  string session_id = 1;
+}
+
+message SkillRegistryUnregisterSkillsError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    UnregisterSkillsError unregister_skills_error = 4;
+  }
+}
+
+message SkillRegistryUnregisterSkillsResponse {
+  oneof result {
+    SkillRegistryUnregisterSkillsError error = 1;
+  }
+}
+
+message SkillCatalogListSkillsRequestTagsOption {
+  repeated string value = 1;
+}
+
+message SkillCatalogListSkillsRequest {
+  SkillCatalogListSkillsRequestTagsOption tags = 1;
+}
+
+message SkillCatalogListSkillsResponseOkCollection {
+  repeated QualifiedSkillMetadata value = 1;
+}
+
+message SkillCatalogListSkillsError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message SkillCatalogListSkillsResponse {
+  oneof result {
+    SkillCatalogListSkillsError error = 1;
+    SkillCatalogListSkillsResponseOkCollection ok = 2;
+  }
+}
+
+message SkillCatalogListSkillVersionsRequest {
+  SkillKey skill_key = 1;
+}
+
+message SkillCatalogListSkillVersionsResponseOkCollection {
+  repeated QualifiedSkillMetadata value = 1;
+}
+
+message SkillCatalogListSkillVersionsError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message SkillCatalogListSkillVersionsResponse {
+  oneof result {
+    SkillCatalogListSkillVersionsError error = 1;
+    SkillCatalogListSkillVersionsResponseOkCollection ok = 2;
+  }
+}
+
+message SkillCatalogGetSkillRequest {
+  SkillRef skill_ref = 1;
+}
+
+message SkillCatalogGetSkillError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message SkillCatalogGetSkillResponse {
+  oneof result {
+    SkillCatalogGetSkillError error = 1;
+    QualifiedSkillMetadata ok = 2;
+  }
+}
+
+message WorkflowSchedulerStartWorkflowRequest {
+  string workflow_id = 1;
+}
+
+message WorkflowSchedulerStartWorkflowError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    StartWorkflowError start_workflow_error = 4;
+  }
+}
+
+message WorkflowSchedulerStartWorkflowResponse {
+  oneof result {
+    WorkflowSchedulerStartWorkflowError error = 1;
+  }
+}
+
+message WorkflowSchedulerPauseWorkflowRequest {
+  string workflow_id = 1;
+}
+
+message WorkflowSchedulerPauseWorkflowError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    WorkflowSchedulingError workflow_scheduling_error = 4;
+  }
+}
+
+message WorkflowSchedulerPauseWorkflowResponse {
+  oneof result {
+    WorkflowSchedulerPauseWorkflowError error = 1;
+  }
+}
+
+message WorkflowSchedulerRestoreWorkflowRequest {
+  string workflow_id = 1;
+}
+
+message WorkflowSchedulerRestoreWorkflowError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    WorkflowSchedulingError workflow_scheduling_error = 4;
+  }
+}
+
+message WorkflowSchedulerRestoreWorkflowResponse {
+  oneof result {
+    WorkflowSchedulerRestoreWorkflowError error = 1;
+  }
+}
+
+message WorkflowSchedulerResumeWorkflowRequest {
+  string workflow_id = 1;
+}
+
+message WorkflowSchedulerResumeWorkflowError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    WorkflowSchedulingError workflow_scheduling_error = 4;
+  }
+}
+
+message WorkflowSchedulerResumeWorkflowResponse {
+  oneof result {
+    WorkflowSchedulerResumeWorkflowError error = 1;
+  }
+}
+
+message WorkflowSchedulerClearWorkflowResumeInterventionRequest {
+  string workflow_id = 1;
+}
+
+message WorkflowSchedulerClearWorkflowResumeInterventionError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    WorkflowSchedulingError workflow_scheduling_error = 4;
+  }
+}
+
+message WorkflowSchedulerClearWorkflowResumeInterventionResponse {
+  oneof result {
+    WorkflowSchedulerClearWorkflowResumeInterventionError error = 1;
+  }
+}
+
+message WorkflowSchedulerStopWorkflowRequest {
+  string workflow_id = 1;
+}
+
+message WorkflowSchedulerStopWorkflowError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    WorkflowSchedulingError workflow_scheduling_error = 4;
+  }
+}
+
+message WorkflowSchedulerStopWorkflowResponse {
+  oneof result {
+    WorkflowSchedulerStopWorkflowError error = 1;
+  }
+}
+
+message WorkflowSchedulerInFlightWorkflowStatusRequest {}
+
+message WorkflowSchedulerInFlightWorkflowStatusIssue {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message WorkflowSchedulerInFlightWorkflowStatusNotificationStale {
+  WorkflowSchedulerInFlightWorkflowStatusIssue issue = 1;
+  optional WorkflowStatus last = 2;
+  Empty last_none = 3;
+}
+
+message WorkflowSchedulerInFlightWorkflowStatusNotification {
+  oneof snapshot {
+    WorkflowStatus current = 1;
+    Empty current_none = 2;
+    WorkflowSchedulerInFlightWorkflowStatusNotificationStale stale = 3;
+  }
+}
+
+message WorkflowSchedulerObserveWorkflowStatusRequest {
+  string workflow_id = 1;
+}
+
+message WorkflowSchedulerObserveWorkflowStatusIssue {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    WorkflowObservationError workflow_observation_error = 4;
+  }
+}
+
+message WorkflowSchedulerObserveWorkflowStatusNotificationStale {
+  WorkflowSchedulerObserveWorkflowStatusIssue issue = 1;
+  optional WorkflowStatus last = 2;
+}
+
+message WorkflowSchedulerObserveWorkflowStatusNotification {
+  oneof snapshot {
+    WorkflowStatus current = 1;
+    WorkflowSchedulerObserveWorkflowStatusNotificationStale stale = 2;
+  }
+}
+
+message WorkflowStoreCreateWorkflowRequest {
+  CreateWorkflowInput input = 1;
+}
+
+message WorkflowStoreCreateWorkflowError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    CreateWorkflowError create_workflow_error = 4;
+  }
+}
+
+message WorkflowStoreCreateWorkflowResponse {
+  oneof result {
+    WorkflowStoreCreateWorkflowError error = 1;
+    Workflow ok = 2;
+  }
+}
+
+message WorkflowStoreListWorkflowsRequest {}
+
+message WorkflowStoreListWorkflowsResponseOkCollection {
+  repeated Workflow value = 1;
+}
+
+message WorkflowStoreListWorkflowsError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message WorkflowStoreListWorkflowsResponse {
+  oneof result {
+    WorkflowStoreListWorkflowsError error = 1;
+    WorkflowStoreListWorkflowsResponseOkCollection ok = 2;
+  }
+}
+
+message WorkflowStoreGetWorkflowRequest {
+  string workflow_id = 1;
+}
+
+message WorkflowStoreGetWorkflowError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message WorkflowStoreGetWorkflowResponse {
+  oneof result {
+    WorkflowStoreGetWorkflowError error = 1;
+    Workflow ok = 2;
+  }
+}
+
+message WorkflowStoreUpdateWorkflowRequest {
+  UpdateWorkflowInput input = 1;
+  string workflow_id = 2;
+}
+
+message WorkflowStoreUpdateWorkflowError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    UpdateWorkflowError update_workflow_error = 4;
+  }
+}
+
+message WorkflowStoreUpdateWorkflowResponse {
+  oneof result {
+    WorkflowStoreUpdateWorkflowError error = 1;
+    Workflow ok = 2;
+  }
+}
+
+message WorkflowStoreDeleteWorkflowsRequest {
+  repeated string workflow_ids = 1;
+}
+
+message WorkflowStoreDeleteWorkflowsError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    DeleteWorkflowError delete_workflow_error = 4;
+  }
+}
+
+message WorkflowStoreDeleteWorkflowsResponse {
+  oneof result {
+    WorkflowStoreDeleteWorkflowsError error = 1;
+  }
+}
+
+message WorkflowStoreChangeEventsRequest {}
+
+message WorkflowStoreChangeEventsIssue {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message WorkflowStoreChangeEventsNotification {
+  oneof notification {
+    Empty discontinuity = 1;
+    WorkflowChangeEvent event = 2;
+    WorkflowStoreChangeEventsIssue issue = 3;
+  }
+}
+
+message Empty {}
+
+message SkillFailure {
+  SkillFailureKind kind = 1;
+  optional string skill_failure = 2;
+  optional SkillSystemFailureReason system_reason = 3;
+}
+
+message SkillStatus {
+  optional EStopAction e_stop_action = 1;
+  string execution_id = 2;
+  optional SkillFailure failure = 3;
+  optional string progress = 4;
+  bool resume_intervention_required = 5;
+  SkillRef skill_ref = 6;
+  SkillState state = 7;
+  optional string success_result = 8;
+}
+
+message SkillMetadata {
+  optional string failure_result_schema = 1;
+  optional string instruction_schema = 2;
+  optional uint32 maximum_instances = 3;
+  optional string progress_schema = 4;
+  string skill_id = 5;
+  optional string success_result_schema = 6;
+  bool supports_pause = 7;
+  bool supports_restore = 8;
+  repeated string tags = 9;
+  optional uint32 version = 10;
+  optional string view_route = 11;
+}
+
+message SkillKey {
+  string package_id = 1;
+  string skill_id = 2;
+}
+
+message QualifiedSkillMetadata {
+  SkillMetadata metadata = 1;
+  string package_id = 2;
+}
+
+message SkillRef {
+  string package_id = 1;
+  string skill_id = 2;
+  optional uint32 version = 3;
+}
+
+message SkillExecutionStarter {
+  optional string actor_id = 1;
+  SkillStarterKind kind = 2;
+}
+
+message SkillExecution {
+  optional string checkpoint = 1;
+  string id = 2;
+  optional string instruction = 3;
+  SkillRef skill_ref = 4;
+  int64 started_at = 5;
+  SkillExecutionStarter starter = 6;
+}
+
+message WorkflowStatus {
+  optional SkillStatus active_skill_status = 1;
+  optional SkillFailure failure = 2;
+  bool resume_intervention_required = 3;
+  WorkflowState state = 4;
+  string workflow_id = 5;
+}
+
+message CreateWorkflowInput {
+  optional string description = 1;
+  optional string icon = 2;
+  string name = 3;
+  WorkflowSpec spec = 4;
+}
+
+message UpdateWorkflowInput {
+  optional string description = 1;
+  optional string icon = 2;
+  string name = 3;
+  UpdateWorkflowSpec spec = 4;
+}
+
+message UpdateWorkflowSpec {
+  optional OrchestratedWorkflowSpec orchestrated = 1;
+  optional string single_skill_preset_instruction = 2;
+}
+
+message Workflow {
+  int64 created_at = 1;
+  optional string description = 2;
+  optional string icon = 3;
+  string id = 4;
+  string name = 5;
+  optional string remote_id = 6;
+  WorkflowSpec spec = 7;
+  int64 updated_at = 8;
+}
+
+message WorkflowSpec {
+  WorkflowMode mode = 1;
+  optional OrchestratedWorkflowSpec orchestrated = 2;
+  optional SingleSkillWorkflowSpec single_skill = 3;
+}
+
+message SingleSkillWorkflowSpec {
+  optional string preset_instruction = 1;
+  SkillRef skill_ref = 2;
+}
+
+message OrchestratedWorkflowSpec {
+  string definition = 1;
+}
+
+message WorkflowChangeEvent {
+  WorkflowChangeKind kind = 1;
+  int64 occurred_at = 2;
+  repeated string workflow_ids = 3;
+}
+
+enum SkillHostSessionError {
+  SKILL_HOST_SESSION_ERROR_SKILL_HOST_SESSION_NOT_FOUND = 0;
+  SKILL_HOST_SESSION_ERROR_STALE_SKILL_HOST_SESSION = 1;
+  SKILL_HOST_SESSION_ERROR_INVALID_CONTROL_PLANE_EPOCH = 2;
+}
+
+enum StartSkillExecutionError {
+  START_SKILL_EXECUTION_ERROR_SKILL_NOT_HOSTED = 0;
+  START_SKILL_EXECUTION_ERROR_SKILL_EXECUTION_ALREADY_EXISTS = 1;
+  START_SKILL_EXECUTION_ERROR_SKILL_EXECUTION_START_FAILED = 2;
+}
+
+enum RestoreSkillExecutionError {
+  RESTORE_SKILL_EXECUTION_ERROR_SKILL_NOT_HOSTED = 0;
+  RESTORE_SKILL_EXECUTION_ERROR_SKILL_EXECUTION_ALREADY_EXISTS = 1;
+  RESTORE_SKILL_EXECUTION_ERROR_SKILL_EXECUTION_RESTORE_FAILED = 2;
+}
+
+enum ControlSkillExecutionError {
+  CONTROL_SKILL_EXECUTION_ERROR_SKILL_EXECUTION_NOT_FOUND = 0;
+  CONTROL_SKILL_EXECUTION_ERROR_INVALID_SKILL_EXECUTION_STATE = 1;
+  CONTROL_SKILL_EXECUTION_ERROR_SKILL_EXECUTION_CONTROL_FAILED = 2;
+}
+
+enum RegisterSkillsError {
+  REGISTER_SKILLS_ERROR_SKILLS_ALREADY_REGISTERED = 0;
+  REGISTER_SKILLS_ERROR_DUPLICATE_SKILL_METADATA = 1;
+  REGISTER_SKILLS_ERROR_INVALID_SKILL_SCHEMA = 2;
+  REGISTER_SKILLS_ERROR_INVALID_MAXIMUM_INSTANCES = 3;
+  REGISTER_SKILLS_ERROR_CONFLICTING_SKILL_METADATA = 4;
+  REGISTER_SKILLS_ERROR_INVALID_SKILL_METADATA = 5;
+}
+
+enum ResumeSkillHostSessionError {
+  RESUME_SKILL_HOST_SESSION_ERROR_SKILL_HOST_SESSION_NOT_FOUND = 0;
+  RESUME_SKILL_HOST_SESSION_ERROR_SKILL_HOST_SESSION_ALREADY_ACTIVE = 1;
+  RESUME_SKILL_HOST_SESSION_ERROR_INVALID_CONTROL_PLANE_EPOCH = 2;
+}
+
+enum UnregisterSkillsError {
+  UNREGISTER_SKILLS_ERROR_SKILL_HOST_SESSION_NOT_FOUND = 0;
+  UNREGISTER_SKILLS_ERROR_INVALID_CONTROL_PLANE_EPOCH = 1;
+}
+
+enum SkillReportingError {
+  SKILL_REPORTING_ERROR_SKILL_EXECUTION_ALREADY_TERMINATED = 0;
+  SKILL_REPORTING_ERROR_INVALID_SKILL_EXECUTION_STATE = 1;
+  SKILL_REPORTING_ERROR_IN_FLIGHT_DESCENDANTS_REMAINING = 2;
+  SKILL_REPORTING_ERROR_PROTOCOL_VIOLATION = 3;
+  SKILL_REPORTING_ERROR_INTERNAL_SYSTEM_ERROR = 4;
+}
+
+enum StartChildSkillError {
+  START_CHILD_SKILL_ERROR_SKILL_EXECUTION_ALREADY_TERMINATED = 0;
+  START_CHILD_SKILL_ERROR_INVALID_PARENT_SKILL_EXECUTION_STATE = 1;
+  START_CHILD_SKILL_ERROR_SKILL_CALL_CYCLE_DETECTED = 2;
+  START_CHILD_SKILL_ERROR_SKILL_NOT_AVAILABLE = 3;
+  START_CHILD_SKILL_ERROR_INSTRUCTION_VALIDATION_FAILED = 4;
+  START_CHILD_SKILL_ERROR_SKILL_CONCURRENCY_CONFLICT = 5;
+}
+
+enum ChildSkillSchedulingError {
+  CHILD_SKILL_SCHEDULING_ERROR_SKILL_EXECUTION_ALREADY_TERMINATED = 0;
+  CHILD_SKILL_SCHEDULING_ERROR_INVALID_PARENT_SKILL_EXECUTION_STATE = 1;
+  CHILD_SKILL_SCHEDULING_ERROR_CHILD_SKILL_NOT_FOUND = 2;
+  CHILD_SKILL_SCHEDULING_ERROR_CHILD_SKILL_EXECUTION_ALREADY_TERMINATED = 3;
+  CHILD_SKILL_SCHEDULING_ERROR_PAUSE_NOT_SUPPORTED = 4;
+  CHILD_SKILL_SCHEDULING_ERROR_INVALID_CHILD_SKILL_EXECUTION_STATE = 5;
+}
+
+enum ChildSkillObservationError {
+  CHILD_SKILL_OBSERVATION_ERROR_CHILD_SKILL_EXECUTION_NOT_FOUND = 0;
+}
+
+enum EStopAction {
+  ESTOP_ACTION_PAUSED = 0;
+  ESTOP_ACTION_STOPPED = 1;
+}
+
+enum SkillSystemFailureReason {
+  SKILL_SYSTEM_FAILURE_REASON_PROTOCOL_VIOLATION = 0;
+  SKILL_SYSTEM_FAILURE_REASON_PAUSE_TIMEOUT = 1;
+  SKILL_SYSTEM_FAILURE_REASON_STOP_TIMEOUT = 2;
+  SKILL_SYSTEM_FAILURE_REASON_SKILL_HOST_UNAVAILABLE = 3;
+  SKILL_SYSTEM_FAILURE_REASON_SKILL_PACKAGE_UNAVAILABLE = 4;
+}
+
+enum SkillFailureKind {
+  SKILL_FAILURE_KIND_SYSTEM = 0;
+  SKILL_FAILURE_KIND_SKILL = 1;
+}
+
+enum SkillState {
+  SKILL_STATE_PENDING = 0;
+  SKILL_STATE_RESTORING = 1;
+  SKILL_STATE_RUNNING = 2;
+  SKILL_STATE_PAUSING = 3;
+  SKILL_STATE_PAUSED = 4;
+  SKILL_STATE_RESUMING = 5;
+  SKILL_STATE_STOPPING = 6;
+  SKILL_STATE_SUCCEEDED = 7;
+  SKILL_STATE_FAILED = 8;
+  SKILL_STATE_STOPPED = 9;
+}
+
+enum SkillStarterKind {
+  SKILL_STARTER_KIND_SYSTEM = 0;
+  SKILL_STARTER_KIND_WORKFLOW = 1;
+  SKILL_STARTER_KIND_PARENT_SKILL = 2;
+}
+
+enum WorkflowObservationError {
+  WORKFLOW_OBSERVATION_ERROR_WORKFLOW_NOT_FOUND = 0;
+}
+
+enum StartWorkflowError {
+  START_WORKFLOW_ERROR_WORKFLOW_NOT_FOUND = 0;
+  START_WORKFLOW_ERROR_WORKFLOW_EXECUTION_CONCURRENCY_CONFLICT = 1;
+  START_WORKFLOW_ERROR_SKILL_NOT_AVAILABLE = 2;
+  START_WORKFLOW_ERROR_INSTRUCTION_VALIDATION_FAILED = 3;
+  START_WORKFLOW_ERROR_SKILL_CONCURRENCY_CONFLICT = 4;
+}
+
+enum WorkflowSchedulingError {
+  WORKFLOW_SCHEDULING_ERROR_WORKFLOW_EXECUTION_NOT_FOUND = 0;
+  WORKFLOW_SCHEDULING_ERROR_OPERATION_NOT_SUPPORTED = 1;
+  WORKFLOW_SCHEDULING_ERROR_INVALID_WORKFLOW_EXECUTION_STATE = 2;
+  WORKFLOW_SCHEDULING_ERROR_SKILL_NOT_AVAILABLE = 3;
+  WORKFLOW_SCHEDULING_ERROR_SKILL_CONCURRENCY_CONFLICT = 4;
+  WORKFLOW_SCHEDULING_ERROR_RESUME_INTERVENTION_REQUIRED = 5;
+}
+
+enum WorkflowState {
+  WORKFLOW_STATE_PENDING = 0;
+  WORKFLOW_STATE_RUNNING = 1;
+  WORKFLOW_STATE_PAUSING = 2;
+  WORKFLOW_STATE_PAUSED = 3;
+  WORKFLOW_STATE_RESTORING = 4;
+  WORKFLOW_STATE_RESUMING = 5;
+  WORKFLOW_STATE_STOPPING = 6;
+  WORKFLOW_STATE_INTERRUPTED = 7;
+  WORKFLOW_STATE_SUCCEEDED = 8;
+  WORKFLOW_STATE_FAILED = 9;
+  WORKFLOW_STATE_STOPPED = 10;
+}
+
+enum WorkflowMode {
+  WORKFLOW_MODE_SINGLE_SKILL = 0;
+  WORKFLOW_MODE_ORCHESTRATED = 1;
+}
+
+enum CreateWorkflowError {
+  CREATE_WORKFLOW_ERROR_WORKFLOW_VALIDATION_FAILED = 0;
+  CREATE_WORKFLOW_ERROR_SKILL_NOT_AVAILABLE = 1;
+  CREATE_WORKFLOW_ERROR_INSTRUCTION_VALIDATION_FAILED = 2;
+}
+
+enum UpdateWorkflowError {
+  UPDATE_WORKFLOW_ERROR_WORKFLOW_NOT_FOUND = 0;
+  UPDATE_WORKFLOW_ERROR_WORKFLOW_VALIDATION_FAILED = 1;
+  UPDATE_WORKFLOW_ERROR_SKILL_NOT_AVAILABLE = 2;
+  UPDATE_WORKFLOW_ERROR_INSTRUCTION_VALIDATION_FAILED = 3;
+}
+
+enum DeleteWorkflowError {
+  DELETE_WORKFLOW_ERROR_WORKFLOW_EXECUTION_ACTIVELY_RUNNING = 0;
+}
+
+enum WorkflowChangeKind {
+  WORKFLOW_CHANGE_KIND_CREATED = 0;
+  WORKFLOW_CHANGE_KIND_UPDATED = 1;
+  WORKFLOW_CHANGE_KIND_DELETED = 2;
+}
+
+enum TransportError {
+  TRANSPORT_ERROR_CANCELLED = 0;
+  TRANSPORT_ERROR_UNKNOWN = 1;
+  TRANSPORT_ERROR_INVALID_ARGUMENT = 2;
+  TRANSPORT_ERROR_DEADLINE_EXCEEDED = 3;
+  TRANSPORT_ERROR_NOT_FOUND = 4;
+  TRANSPORT_ERROR_ALREADY_EXISTS = 5;
+  TRANSPORT_ERROR_PERMISSION_DENIED = 6;
+  TRANSPORT_ERROR_RESOURCE_EXHAUSTED = 7;
+  TRANSPORT_ERROR_FAILED_PRECONDITION = 8;
+  TRANSPORT_ERROR_ABORTED = 9;
+  TRANSPORT_ERROR_OUT_OF_RANGE = 10;
+  TRANSPORT_ERROR_UNIMPLEMENTED = 11;
+  TRANSPORT_ERROR_INTERNAL = 12;
+  TRANSPORT_ERROR_UNAVAILABLE = 13;
+  TRANSPORT_ERROR_UNAUTHENTICATED = 14;
+}

@@ -1,0 +1,67 @@
+// Wire-compatible subset of rosanext/navigation/grpc/navigation.proto.
+syntax = "proto3";
+
+package rosanext.navigation.grpc;
+
+message Point {
+  double x = 1;
+  double y = 2;
+}
+
+message ConnectionNode {
+  string id = 1;
+  float angle = 2;
+}
+
+message Marker {
+  string id = 1;
+  int32 type = 2;
+  string name = 3;
+  Point position = 4;
+  double rotation = 5;
+  double start_angle = 6;
+  double end_angle = 7;
+  bool is_clockwise = 8;
+  bool is_entry_exit = 9;
+  bool has_connection_data = 10;
+  repeated ConnectionNode connected_nodes = 11;
+}
+
+message LineSegment {
+  Point start = 1;
+  Point end = 2;
+}
+
+message Polygon {
+  repeated Point points = 1;
+}
+
+message RobotMap {
+  string id = 1;
+  string name = 2;
+  string uuid = 3;
+  uint32 w = 4;
+  uint32 h = 5;
+  double resolution = 6;
+  Point origin = 7;
+  string base_map = 8;
+  string thumbnail = 9;
+  repeated Marker markers = 10;
+  repeated LineSegment virtual_walls = 11;
+  repeated Polygon nogo_zones = 12;
+  int64 created_at = 13;
+  int64 updated_at = 14;
+}
+
+message MapRepositoryFindMapByUuidRequest {
+  string uuid = 1;
+}
+
+message MapRepositoryFindMapByUuidResponse {
+  RobotMap value = 1;
+}
+
+service MapRepository {
+  rpc FindMapByUuid(MapRepositoryFindMapByUuidRequest)
+      returns (MapRepositoryFindMapByUuidResponse);
+}

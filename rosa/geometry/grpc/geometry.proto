@@ -1,0 +1,54 @@
+// ts2x-generated: DO NOT EDIT.
+syntax = "proto3";
+
+package rosa.geometry.grpc;
+option java_package = "rosa.geometry.grpc";
+option java_multiple_files = true;
+option java_outer_classname = "Ts2xWireSchema";
+
+message PoseWithCovarianceCovarianceOption {
+  repeated double value = 1;
+}
+
+message TwistWithCovarianceCovarianceOption {
+  repeated double value = 1;
+}
+
+message Point {
+  double x = 1;
+  double y = 2;
+  double z = 3;
+}
+
+message Vector3 {
+  double x = 1;
+  double y = 2;
+  double z = 3;
+}
+
+message Quaternion {
+  double w = 1;
+  double x = 2;
+  double y = 3;
+  double z = 4;
+}
+
+message Pose {
+  Quaternion orientation = 1;
+  Point position = 2;
+}
+
+message Twist {
+  Vector3 angular = 1;
+  Vector3 linear = 2;
+}
+
+message PoseWithCovariance {
+  PoseWithCovarianceCovarianceOption covariance = 1;
+  Pose pose = 2;
+}
+
+message TwistWithCovariance {
+  TwistWithCovarianceCovarianceOption covariance = 1;
+  Twist twist = 2;
+}

@@ -1,0 +1,169 @@
+// ts2x-generated: DO NOT EDIT.
+syntax = "proto3";
+
+package rosa.data.grpc;
+option java_package = "rosa.data.grpc";
+option java_multiple_files = true;
+option java_outer_classname = "Ts2xWireSchema";
+
+service InboxService {
+  rpc Acknowledge (InboxServiceAcknowledgeRequest) returns (InboxServiceAcknowledgeResponse);
+  rpc GetLatestSnapshot (InboxServiceGetLatestSnapshotRequest) returns (InboxServiceGetLatestSnapshotResponse);
+  rpc GetPayloads (InboxServiceGetPayloadsRequest) returns (InboxServiceGetPayloadsResponse);
+  rpc GetPendingItems (InboxServiceGetPendingItemsRequest) returns (InboxServiceGetPendingItemsResponse);
+  rpc ObservePendingAvailable (InboxServiceObservePendingAvailableRequest) returns (stream InboxServiceObservePendingAvailableNotification);
+}
+
+message InboxServiceGetLatestSnapshotRequest {
+  string inbox_id = 1;
+  string type = 2;
+}
+
+message InboxServiceGetLatestSnapshotResponseOkCollection {
+  repeated InboxItem value = 1;
+}
+
+message InboxServiceGetLatestSnapshotError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message InboxServiceGetLatestSnapshotResponse {
+  oneof result {
+    InboxServiceGetLatestSnapshotError error = 1;
+    InboxServiceGetLatestSnapshotResponseOkCollection ok = 2;
+  }
+}
+
+message InboxServiceGetPendingItemsRequest {
+  string inbox_id = 1;
+  string type = 2;
+}
+
+message InboxServiceGetPendingItemsResponseOkCollection {
+  repeated PendingInboxItem value = 1;
+}
+
+message InboxServiceGetPendingItemsError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message InboxServiceGetPendingItemsResponse {
+  oneof result {
+    InboxServiceGetPendingItemsError error = 1;
+    InboxServiceGetPendingItemsResponseOkCollection ok = 2;
+  }
+}
+
+message InboxServiceGetPayloadsRequest {
+  string inbox_id = 1;
+  repeated uint64 sequences = 2;
+  string type = 3;
+}
+
+message InboxServiceGetPayloadsResponseOkCollection {
+  repeated ItemPayload value = 1;
+}
+
+message InboxServiceGetPayloadsError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message InboxServiceGetPayloadsResponse {
+  oneof result {
+    InboxServiceGetPayloadsError error = 1;
+    InboxServiceGetPayloadsResponseOkCollection ok = 2;
+  }
+}
+
+message InboxServiceAcknowledgeRequest {
+  string inbox_id = 1;
+  repeated uint64 sequences = 2;
+  string type = 3;
+}
+
+message InboxServiceAcknowledgeError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message InboxServiceAcknowledgeResponse {
+  oneof result {
+    InboxServiceAcknowledgeError error = 1;
+  }
+}
+
+message InboxServiceObservePendingAvailableRequest {
+  string inbox_id = 1;
+  string type = 2;
+}
+
+message InboxServiceObservePendingAvailableIssue {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message InboxServiceObservePendingAvailableNotificationStale {
+  InboxServiceObservePendingAvailableIssue issue = 1;
+  optional bool last = 2;
+}
+
+message InboxServiceObservePendingAvailableNotification {
+  oneof snapshot {
+    bool current = 1;
+    InboxServiceObservePendingAvailableNotificationStale stale = 2;
+  }
+}
+
+message InboxItem {
+  string id = 1;
+  uint32 revision = 2;
+  uint64 sequence = 3;
+  string type = 4;
+}
+
+message PendingInboxItem {
+  int64 changed_at = 1;
+  bool deleted = 2;
+  InboxItem item = 3;
+}
+
+message ItemPayload {
+  bytes payload = 1;
+  uint64 sequence = 2;
+}
+
+enum TransportError {
+  TRANSPORT_ERROR_CANCELLED = 0;
+  TRANSPORT_ERROR_UNKNOWN = 1;
+  TRANSPORT_ERROR_INVALID_ARGUMENT = 2;
+  TRANSPORT_ERROR_DEADLINE_EXCEEDED = 3;
+  TRANSPORT_ERROR_NOT_FOUND = 4;
+  TRANSPORT_ERROR_ALREADY_EXISTS = 5;
+  TRANSPORT_ERROR_PERMISSION_DENIED = 6;
+  TRANSPORT_ERROR_RESOURCE_EXHAUSTED = 7;
+  TRANSPORT_ERROR_FAILED_PRECONDITION = 8;
+  TRANSPORT_ERROR_ABORTED = 9;
+  TRANSPORT_ERROR_OUT_OF_RANGE = 10;
+  TRANSPORT_ERROR_UNIMPLEMENTED = 11;
+  TRANSPORT_ERROR_INTERNAL = 12;
+  TRANSPORT_ERROR_UNAVAILABLE = 13;
+  TRANSPORT_ERROR_UNAUTHENTICATED = 14;
+}

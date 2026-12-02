@@ -1,0 +1,1539 @@
+// ts2x-generated: DO NOT EDIT.
+syntax = "proto3";
+
+package rosa.hardware.grpc;
+import "rosa/geometry/grpc/geometry.proto";
+
+option java_package = "rosa.hardware.grpc";
+option java_multiple_files = true;
+option java_outer_classname = "Ts2xWireSchema";
+
+service CameraService {
+  rpc CaptureFrame (CameraServiceCaptureFrameRequest) returns (CameraServiceCaptureFrameResponse);
+  rpc CaptureFrames (CameraServiceCaptureFramesRequest) returns (CameraServiceCaptureFramesResponse);
+  rpc Close (CameraServiceCloseRequest) returns (CameraServiceCloseResponse);
+  rpc GetDeviceInfo (CameraServiceGetDeviceInfoRequest) returns (CameraServiceGetDeviceInfoResponse);
+  rpc GetStreamProfile (CameraServiceGetStreamProfileRequest) returns (CameraServiceGetStreamProfileResponse);
+  rpc ListCalibrations (CameraServiceListCalibrationsRequest) returns (CameraServiceListCalibrationsResponse);
+  rpc ListCameraIds (CameraServiceListCameraIdsRequest) returns (CameraServiceListCameraIdsResponse);
+  rpc ListCameras (CameraServiceListCamerasRequest) returns (CameraServiceListCamerasResponse);
+  rpc ListSupportedStreamProfiles (CameraServiceListSupportedStreamProfilesRequest) returns (CameraServiceListSupportedStreamProfilesResponse);
+  rpc ObserveCalibration (CameraServiceObserveCalibrationRequest) returns (stream CameraServiceObserveCalibrationNotification);
+  rpc ObserveStatus (CameraServiceObserveStatusRequest) returns (stream CameraServiceObserveStatusNotification);
+  rpc ObserveStreamSettings (CameraServiceObserveStreamSettingsRequest) returns (stream CameraServiceObserveStreamSettingsNotification);
+  rpc Open (CameraServiceOpenRequest) returns (CameraServiceOpenResponse);
+  rpc SetCalibration (CameraServiceSetCalibrationRequest) returns (CameraServiceSetCalibrationResponse);
+  rpc SetStreamProfile (CameraServiceSetStreamProfileRequest) returns (CameraServiceSetStreamProfileResponse);
+  rpc SetStreamSettings (CameraServiceSetStreamSettingsRequest) returns (CameraServiceSetStreamSettingsResponse);
+  rpc StartStreams (CameraServiceStartStreamsRequest) returns (CameraServiceStartStreamsResponse);
+  rpc StopAllStreams (CameraServiceStopAllStreamsRequest) returns (CameraServiceStopAllStreamsResponse);
+  rpc StopStreams (CameraServiceStopStreamsRequest) returns (CameraServiceStopStreamsResponse);
+  rpc StreamFrames (CameraServiceStreamFramesRequest) returns (stream CameraServiceStreamFramesNotification);
+}
+
+service Chassis {
+  rpc Drive (ChassisDriveRequest) returns (ChassisDriveResponse);
+  rpc EnterFreeDrive (ChassisEnterFreeDriveRequest) returns (ChassisEnterFreeDriveResponse);
+  rpc Estop (ChassisEstopRequest) returns (ChassisEstopResponse);
+  rpc GetDeviceInfo (ChassisGetDeviceInfoRequest) returns (ChassisGetDeviceInfoResponse);
+  rpc ObserveOdometry (ChassisObserveOdometryRequest) returns (stream ChassisObserveOdometryNotification);
+  rpc ObserveStatus (ChassisObserveStatusRequest) returns (stream ChassisObserveStatusNotification);
+  rpc Park (ChassisParkRequest) returns (ChassisParkResponse);
+  rpc ResetEstop (ChassisResetEstopRequest) returns (ChassisResetEstopResponse);
+  rpc ResetOdometry (ChassisResetOdometryRequest) returns (ChassisResetOdometryResponse);
+  rpc Stop (ChassisStopRequest) returns (ChassisStopResponse);
+}
+
+service ImuSensorService {
+  rpc CalibrateZeroBias (ImuSensorServiceCalibrateZeroBiasRequest) returns (ImuSensorServiceCalibrateZeroBiasResponse);
+  rpc GetDeviceInfo (ImuSensorServiceGetDeviceInfoRequest) returns (ImuSensorServiceGetDeviceInfoResponse);
+  rpc GetLatestMeasurement (ImuSensorServiceGetLatestMeasurementRequest) returns (ImuSensorServiceGetLatestMeasurementResponse);
+  rpc ListSensorIds (ImuSensorServiceListSensorIdsRequest) returns (ImuSensorServiceListSensorIdsResponse);
+  rpc ListSensors (ImuSensorServiceListSensorsRequest) returns (ImuSensorServiceListSensorsResponse);
+  rpc ObserveStatus (ImuSensorServiceObserveStatusRequest) returns (stream ImuSensorServiceObserveStatusNotification);
+  rpc SubscribeMeasurements (ImuSensorServiceSubscribeMeasurementsRequest) returns (stream ImuSensorServiceSubscribeMeasurementsNotification);
+}
+
+service JointControlService {
+  rpc Disable (JointControlServiceDisableRequest) returns (JointControlServiceDisableResponse);
+  rpc Enable (JointControlServiceEnableRequest) returns (JointControlServiceEnableResponse);
+  rpc GetJointIds (JointControlServiceGetJointIdsRequest) returns (JointControlServiceGetJointIdsResponse);
+  rpc ObserveStates (JointControlServiceObserveStatesRequest) returns (stream JointControlServiceObserveStatesNotification);
+  rpc ObserveStatuses (JointControlServiceObserveStatusesRequest) returns (stream JointControlServiceObserveStatusesNotification);
+  rpc SetTargets (JointControlServiceSetTargetsRequest) returns (JointControlServiceSetTargetsResponse);
+}
+
+service Lidar2DSensorService {
+  rpc GetDeviceInfo (Lidar2DSensorServiceGetDeviceInfoRequest) returns (Lidar2DSensorServiceGetDeviceInfoResponse);
+  rpc GetLatestScan (Lidar2DSensorServiceGetLatestScanRequest) returns (Lidar2DSensorServiceGetLatestScanResponse);
+  rpc ListSensorIds (Lidar2DSensorServiceListSensorIdsRequest) returns (Lidar2DSensorServiceListSensorIdsResponse);
+  rpc ListSensors (Lidar2DSensorServiceListSensorsRequest) returns (Lidar2DSensorServiceListSensorsResponse);
+  rpc ObserveStatus (Lidar2DSensorServiceObserveStatusRequest) returns (stream Lidar2DSensorServiceObserveStatusNotification);
+  rpc SetScanFrequency (Lidar2DSensorServiceSetScanFrequencyRequest) returns (Lidar2DSensorServiceSetScanFrequencyResponse);
+  rpc StartScanning (Lidar2DSensorServiceStartScanningRequest) returns (Lidar2DSensorServiceStartScanningResponse);
+  rpc StopScanning (Lidar2DSensorServiceStopScanningRequest) returns (Lidar2DSensorServiceStopScanningResponse);
+  rpc SubscribeScans (Lidar2DSensorServiceSubscribeScansRequest) returns (stream Lidar2DSensorServiceSubscribeScansNotification);
+}
+
+message CameraServiceListCamerasRequest {}
+
+message CameraServiceListCamerasResponseOkCollection {
+  repeated CameraDeviceInfo value = 1;
+}
+
+message CameraServiceListCamerasError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message CameraServiceListCamerasResponse {
+  oneof result {
+    CameraServiceListCamerasError error = 1;
+    CameraServiceListCamerasResponseOkCollection ok = 2;
+  }
+}
+
+message CameraServiceListCameraIdsRequest {}
+
+message CameraServiceListCameraIdsResponseOkCollection {
+  repeated string value = 1;
+}
+
+message CameraServiceListCameraIdsError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message CameraServiceListCameraIdsResponse {
+  oneof result {
+    CameraServiceListCameraIdsError error = 1;
+    CameraServiceListCameraIdsResponseOkCollection ok = 2;
+  }
+}
+
+message CameraServiceGetDeviceInfoRequest {
+  string camera_id = 1;
+}
+
+message CameraServiceGetDeviceInfoError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message CameraServiceGetDeviceInfoResponse {
+  oneof result {
+    CameraServiceGetDeviceInfoError error = 1;
+    CameraDeviceInfo ok = 2;
+  }
+}
+
+message CameraServiceOpenRequest {
+  string camera_id = 1;
+}
+
+message CameraServiceOpenError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    CameraControlError camera_control_error = 4;
+  }
+}
+
+message CameraServiceOpenResponse {
+  oneof result {
+    CameraServiceOpenError error = 1;
+  }
+}
+
+message CameraServiceCloseRequest {
+  string camera_id = 1;
+}
+
+message CameraServiceCloseError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message CameraServiceCloseResponse {
+  oneof result {
+    CameraServiceCloseError error = 1;
+  }
+}
+
+message CameraServiceObserveStatusRequest {
+  string camera_id = 1;
+}
+
+message CameraServiceObserveStatusIssue {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message CameraServiceObserveStatusNotificationStale {
+  CameraServiceObserveStatusIssue issue = 1;
+  optional CameraStatus last = 2;
+}
+
+message CameraServiceObserveStatusNotification {
+  oneof snapshot {
+    CameraStatus current = 1;
+    CameraServiceObserveStatusNotificationStale stale = 2;
+  }
+}
+
+message CameraServiceStartStreamsRequest {
+  string camera_id = 1;
+  repeated string stream_ids = 2;
+}
+
+message CameraServiceStartStreamsError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    StreamControlError stream_control_error = 4;
+  }
+}
+
+message CameraServiceStartStreamsResponse {
+  oneof result {
+    CameraServiceStartStreamsError error = 1;
+  }
+}
+
+message CameraServiceStopStreamsRequest {
+  string camera_id = 1;
+  repeated string stream_ids = 2;
+}
+
+message CameraServiceStopStreamsError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message CameraServiceStopStreamsResponse {
+  oneof result {
+    CameraServiceStopStreamsError error = 1;
+  }
+}
+
+message CameraServiceStopAllStreamsRequest {
+  string camera_id = 1;
+}
+
+message CameraServiceStopAllStreamsError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message CameraServiceStopAllStreamsResponse {
+  oneof result {
+    CameraServiceStopAllStreamsError error = 1;
+  }
+}
+
+message CameraServiceCaptureFrameRequest {
+  string camera_id = 1;
+  string stream_id = 2;
+}
+
+message CameraServiceCaptureFrameError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    CaptureError capture_error = 4;
+  }
+}
+
+message CameraServiceCaptureFrameResponse {
+  oneof result {
+    CameraServiceCaptureFrameError error = 1;
+    CameraFrame ok = 2;
+  }
+}
+
+message CameraServiceCaptureFramesRequest {
+  string camera_id = 1;
+  repeated string stream_ids = 2;
+}
+
+message CameraServiceCaptureFramesResponseOkCollection {
+  repeated CameraFrame value = 1;
+}
+
+message CameraServiceCaptureFramesError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    CaptureError capture_error = 4;
+  }
+}
+
+message CameraServiceCaptureFramesResponse {
+  oneof result {
+    CameraServiceCaptureFramesError error = 1;
+    CameraServiceCaptureFramesResponseOkCollection ok = 2;
+  }
+}
+
+message CameraServiceStreamFramesRequest {
+  string camera_id = 1;
+  string stream_id = 2;
+}
+
+message CameraServiceStreamFramesIssue {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message CameraServiceStreamFramesNotification {
+  oneof notification {
+    Empty discontinuity = 1;
+    CameraFrame event = 2;
+    CameraServiceStreamFramesIssue issue = 3;
+  }
+}
+
+message CameraServiceListSupportedStreamProfilesRequest {
+  string camera_id = 1;
+}
+
+message CameraServiceListSupportedStreamProfilesResponseOkCollection {
+  repeated StreamProfile value = 1;
+}
+
+message CameraServiceListSupportedStreamProfilesError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message CameraServiceListSupportedStreamProfilesResponse {
+  oneof result {
+    CameraServiceListSupportedStreamProfilesError error = 1;
+    CameraServiceListSupportedStreamProfilesResponseOkCollection ok = 2;
+  }
+}
+
+message CameraServiceGetStreamProfileRequest {
+  string camera_id = 1;
+  string stream_id = 2;
+}
+
+message CameraServiceGetStreamProfileError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message CameraServiceGetStreamProfileResponse {
+  oneof result {
+    CameraServiceGetStreamProfileError error = 1;
+    StreamProfile ok = 2;
+  }
+}
+
+message CameraServiceSetStreamProfileRequest {
+  string camera_id = 1;
+  StreamProfile profile = 2;
+}
+
+message CameraServiceSetStreamProfileError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    StreamProfileError stream_profile_error = 4;
+  }
+}
+
+message CameraServiceSetStreamProfileResponse {
+  oneof result {
+    CameraServiceSetStreamProfileError error = 1;
+  }
+}
+
+message CameraServiceObserveStreamSettingsRequest {
+  string camera_id = 1;
+  string stream_id = 2;
+}
+
+message CameraServiceObserveStreamSettingsIssue {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message CameraServiceObserveStreamSettingsNotificationStale {
+  CameraServiceObserveStreamSettingsIssue issue = 1;
+  optional StreamSettings last = 2;
+}
+
+message CameraServiceObserveStreamSettingsNotification {
+  oneof snapshot {
+    StreamSettings current = 1;
+    CameraServiceObserveStreamSettingsNotificationStale stale = 2;
+  }
+}
+
+message CameraServiceSetStreamSettingsRequest {
+  string camera_id = 1;
+  StreamSettings settings = 2;
+}
+
+message CameraServiceSetStreamSettingsError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    StreamSettingsError stream_settings_error = 4;
+  }
+}
+
+message CameraServiceSetStreamSettingsResponse {
+  oneof result {
+    CameraServiceSetStreamSettingsError error = 1;
+  }
+}
+
+message CameraServiceListCalibrationsRequest {
+  string camera_id = 1;
+}
+
+message CameraServiceListCalibrationsResponseOkCollection {
+  repeated CameraCalibration value = 1;
+}
+
+message CameraServiceListCalibrationsError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message CameraServiceListCalibrationsResponse {
+  oneof result {
+    CameraServiceListCalibrationsError error = 1;
+    CameraServiceListCalibrationsResponseOkCollection ok = 2;
+  }
+}
+
+message CameraServiceObserveCalibrationRequest {
+  string camera_id = 1;
+  string stream_id = 2;
+}
+
+message CameraServiceObserveCalibrationIssue {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message CameraServiceObserveCalibrationNotificationStale {
+  CameraServiceObserveCalibrationIssue issue = 1;
+  optional CameraCalibration last = 2;
+}
+
+message CameraServiceObserveCalibrationNotification {
+  oneof snapshot {
+    CameraCalibration current = 1;
+    CameraServiceObserveCalibrationNotificationStale stale = 2;
+  }
+}
+
+message CameraServiceSetCalibrationRequest {
+  CameraCalibration calibration = 1;
+  string camera_id = 2;
+}
+
+message CameraServiceSetCalibrationError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    CalibrationError calibration_error = 4;
+  }
+}
+
+message CameraServiceSetCalibrationResponse {
+  oneof result {
+    CameraServiceSetCalibrationError error = 1;
+  }
+}
+
+message ChassisGetDeviceInfoRequest {}
+
+message ChassisGetDeviceInfoError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message ChassisGetDeviceInfoResponse {
+  oneof result {
+    ChassisGetDeviceInfoError error = 1;
+    ChassisDeviceInfo ok = 2;
+  }
+}
+
+message ChassisDriveRequest {
+  ChassisVelocity velocity = 1;
+  optional int64 watchdog_timeout = 2;
+}
+
+message ChassisDriveError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    DriveError drive_error = 4;
+  }
+}
+
+message ChassisDriveResponse {
+  oneof result {
+    ChassisDriveError error = 1;
+  }
+}
+
+message ChassisStopRequest {}
+
+message ChassisStopError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message ChassisStopResponse {
+  oneof result {
+    ChassisStopError error = 1;
+  }
+}
+
+message ChassisEnterFreeDriveRequest {}
+
+message ChassisEnterFreeDriveError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    FreeDriveError free_drive_error = 4;
+  }
+}
+
+message ChassisEnterFreeDriveResponse {
+  oneof result {
+    ChassisEnterFreeDriveError error = 1;
+  }
+}
+
+message ChassisParkRequest {}
+
+message ChassisParkError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    ParkError park_error = 4;
+  }
+}
+
+message ChassisParkResponse {
+  oneof result {
+    ChassisParkError error = 1;
+  }
+}
+
+message ChassisEstopRequest {}
+
+message ChassisEstopError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message ChassisEstopResponse {
+  oneof result {
+    ChassisEstopError error = 1;
+  }
+}
+
+message ChassisResetEstopRequest {}
+
+message ChassisResetEstopError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    ResetEstopError reset_estop_error = 4;
+  }
+}
+
+message ChassisResetEstopResponse {
+  oneof result {
+    ChassisResetEstopError error = 1;
+  }
+}
+
+message ChassisResetOdometryRequest {
+  optional .rosa.geometry.grpc.Pose new_pose = 1;
+}
+
+message ChassisResetOdometryError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    ResetOdometryError reset_odometry_error = 4;
+  }
+}
+
+message ChassisResetOdometryResponse {
+  oneof result {
+    ChassisResetOdometryError error = 1;
+  }
+}
+
+message ChassisObserveStatusRequest {}
+
+message ChassisObserveStatusIssue {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message ChassisObserveStatusNotificationStale {
+  ChassisObserveStatusIssue issue = 1;
+  optional ChassisStatus last = 2;
+}
+
+message ChassisObserveStatusNotification {
+  oneof snapshot {
+    ChassisStatus current = 1;
+    ChassisObserveStatusNotificationStale stale = 2;
+  }
+}
+
+message ChassisObserveOdometryRequest {}
+
+message ChassisObserveOdometryIssue {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message ChassisObserveOdometryNotificationStale {
+  ChassisObserveOdometryIssue issue = 1;
+  optional Odometry last = 2;
+}
+
+message ChassisObserveOdometryNotification {
+  oneof snapshot {
+    Odometry current = 1;
+    ChassisObserveOdometryNotificationStale stale = 2;
+  }
+}
+
+message ImuSensorServiceListSensorsRequest {}
+
+message ImuSensorServiceListSensorsResponseOkCollection {
+  repeated ImuDeviceInfo value = 1;
+}
+
+message ImuSensorServiceListSensorsError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message ImuSensorServiceListSensorsResponse {
+  oneof result {
+    ImuSensorServiceListSensorsError error = 1;
+    ImuSensorServiceListSensorsResponseOkCollection ok = 2;
+  }
+}
+
+message ImuSensorServiceListSensorIdsRequest {}
+
+message ImuSensorServiceListSensorIdsResponseOkCollection {
+  repeated string value = 1;
+}
+
+message ImuSensorServiceListSensorIdsError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message ImuSensorServiceListSensorIdsResponse {
+  oneof result {
+    ImuSensorServiceListSensorIdsError error = 1;
+    ImuSensorServiceListSensorIdsResponseOkCollection ok = 2;
+  }
+}
+
+message ImuSensorServiceGetDeviceInfoRequest {
+  string sensor_id = 1;
+}
+
+message ImuSensorServiceGetDeviceInfoError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message ImuSensorServiceGetDeviceInfoResponse {
+  oneof result {
+    ImuSensorServiceGetDeviceInfoError error = 1;
+    ImuDeviceInfo ok = 2;
+  }
+}
+
+message ImuSensorServiceSubscribeMeasurementsRequest {
+  string sensor_id = 1;
+}
+
+message ImuSensorServiceSubscribeMeasurementsIssue {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message ImuSensorServiceSubscribeMeasurementsNotification {
+  oneof notification {
+    Empty discontinuity = 1;
+    ImuMeasurement event = 2;
+    ImuSensorServiceSubscribeMeasurementsIssue issue = 3;
+  }
+}
+
+message ImuSensorServiceGetLatestMeasurementRequest {
+  string sensor_id = 1;
+}
+
+message ImuSensorServiceGetLatestMeasurementError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message ImuSensorServiceGetLatestMeasurementResponse {
+  oneof result {
+    ImuSensorServiceGetLatestMeasurementError error = 1;
+    ImuMeasurement ok = 2;
+  }
+}
+
+message ImuSensorServiceObserveStatusRequest {
+  string sensor_id = 1;
+}
+
+message ImuSensorServiceObserveStatusIssue {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message ImuSensorServiceObserveStatusNotificationStale {
+  ImuSensorServiceObserveStatusIssue issue = 1;
+  optional ImuSensorStatus last = 2;
+}
+
+message ImuSensorServiceObserveStatusNotification {
+  oneof snapshot {
+    ImuSensorStatus current = 1;
+    ImuSensorServiceObserveStatusNotificationStale stale = 2;
+  }
+}
+
+message ImuSensorServiceCalibrateZeroBiasRequest {
+  int64 duration = 1;
+  string sensor_id = 2;
+}
+
+message ImuSensorServiceCalibrateZeroBiasError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    ImuCalibrationError imu_calibration_error = 4;
+  }
+}
+
+message ImuSensorServiceCalibrateZeroBiasResponse {
+  oneof result {
+    ImuSensorServiceCalibrateZeroBiasError error = 1;
+  }
+}
+
+message ImuMeasurementLinearAccelerationCovarianceOption {
+  repeated double value = 1;
+}
+
+message ImuMeasurementAngularVelocityCovarianceOption {
+  repeated double value = 1;
+}
+
+message ImuMeasurementOrientationCovarianceOption {
+  repeated double value = 1;
+}
+
+message ImuMeasurementMagneticFieldCovarianceOption {
+  repeated double value = 1;
+}
+
+message JointControlServiceGetJointIdsRequest {}
+
+message JointControlServiceGetJointIdsResponseOkCollection {
+  repeated string value = 1;
+}
+
+message JointControlServiceGetJointIdsError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message JointControlServiceGetJointIdsResponse {
+  oneof result {
+    JointControlServiceGetJointIdsError error = 1;
+    JointControlServiceGetJointIdsResponseOkCollection ok = 2;
+  }
+}
+
+message JointControlServiceEnableRequest {
+  repeated string joint_ids = 1;
+}
+
+message JointControlServiceEnableError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    EnableJointError enable_joint_error = 4;
+  }
+}
+
+message JointControlServiceEnableResponse {
+  oneof result {
+    JointControlServiceEnableError error = 1;
+  }
+}
+
+message JointControlServiceDisableRequest {
+  repeated string joint_ids = 1;
+}
+
+message JointControlServiceDisableError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message JointControlServiceDisableResponse {
+  oneof result {
+    JointControlServiceDisableError error = 1;
+  }
+}
+
+message JointControlServiceObserveStatusesRequest {
+  repeated string joint_ids = 1;
+}
+
+message JointControlServiceObserveStatusesIssue {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message JointControlServiceObserveStatusesNotificationStale {
+  JointControlServiceObserveStatusesIssue issue = 1;
+  optional JointStatusGroup last = 2;
+}
+
+message JointControlServiceObserveStatusesNotification {
+  oneof snapshot {
+    JointStatusGroup current = 1;
+    JointControlServiceObserveStatusesNotificationStale stale = 2;
+  }
+}
+
+message JointControlServiceObserveStatesRequest {
+  repeated string joint_ids = 1;
+}
+
+message JointControlServiceObserveStatesIssue {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message JointControlServiceObserveStatesNotificationStale {
+  JointControlServiceObserveStatesIssue issue = 1;
+  optional JointStateGroup last = 2;
+}
+
+message JointControlServiceObserveStatesNotification {
+  oneof snapshot {
+    JointStateGroup current = 1;
+    JointControlServiceObserveStatesNotificationStale stale = 2;
+  }
+}
+
+message JointControlServiceSetTargetsRequest {
+  repeated JointTarget targets = 1;
+}
+
+message JointControlServiceSetTargetsError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    SetJointTargetError set_joint_target_error = 4;
+  }
+}
+
+message JointControlServiceSetTargetsResponse {
+  oneof result {
+    JointControlServiceSetTargetsError error = 1;
+  }
+}
+
+message Lidar2DSensorServiceListSensorsRequest {}
+
+message Lidar2DSensorServiceListSensorsResponseOkCollection {
+  repeated Lidar2DDeviceInfo value = 1;
+}
+
+message Lidar2DSensorServiceListSensorsError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message Lidar2DSensorServiceListSensorsResponse {
+  oneof result {
+    Lidar2DSensorServiceListSensorsError error = 1;
+    Lidar2DSensorServiceListSensorsResponseOkCollection ok = 2;
+  }
+}
+
+message Lidar2DSensorServiceListSensorIdsRequest {}
+
+message Lidar2DSensorServiceListSensorIdsResponseOkCollection {
+  repeated string value = 1;
+}
+
+message Lidar2DSensorServiceListSensorIdsError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message Lidar2DSensorServiceListSensorIdsResponse {
+  oneof result {
+    Lidar2DSensorServiceListSensorIdsError error = 1;
+    Lidar2DSensorServiceListSensorIdsResponseOkCollection ok = 2;
+  }
+}
+
+message Lidar2DSensorServiceGetDeviceInfoRequest {
+  string sensor_id = 1;
+}
+
+message Lidar2DSensorServiceGetDeviceInfoError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message Lidar2DSensorServiceGetDeviceInfoResponse {
+  oneof result {
+    Lidar2DSensorServiceGetDeviceInfoError error = 1;
+    Lidar2DDeviceInfo ok = 2;
+  }
+}
+
+message Lidar2DSensorServiceStartScanningRequest {
+  string sensor_id = 1;
+}
+
+message Lidar2DSensorServiceStartScanningError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    ScanControlError scan_control_error = 4;
+  }
+}
+
+message Lidar2DSensorServiceStartScanningResponse {
+  oneof result {
+    Lidar2DSensorServiceStartScanningError error = 1;
+  }
+}
+
+message Lidar2DSensorServiceStopScanningRequest {
+  string sensor_id = 1;
+}
+
+message Lidar2DSensorServiceStopScanningError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message Lidar2DSensorServiceStopScanningResponse {
+  oneof result {
+    Lidar2DSensorServiceStopScanningError error = 1;
+  }
+}
+
+message Lidar2DSensorServiceSetScanFrequencyRequest {
+  double frequency_hz = 1;
+  string sensor_id = 2;
+}
+
+message Lidar2DSensorServiceSetScanFrequencyError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    ScanFrequencyError scan_frequency_error = 4;
+  }
+}
+
+message Lidar2DSensorServiceSetScanFrequencyResponse {
+  oneof result {
+    Lidar2DSensorServiceSetScanFrequencyError error = 1;
+  }
+}
+
+message Lidar2DSensorServiceGetLatestScanRequest {
+  string sensor_id = 1;
+}
+
+message Lidar2DSensorServiceGetLatestScanError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message Lidar2DSensorServiceGetLatestScanResponse {
+  oneof result {
+    Lidar2DSensorServiceGetLatestScanError error = 1;
+    LaserScan ok = 2;
+  }
+}
+
+message Lidar2DSensorServiceSubscribeScansRequest {
+  string sensor_id = 1;
+}
+
+message Lidar2DSensorServiceSubscribeScansIssue {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message Lidar2DSensorServiceSubscribeScansNotification {
+  oneof notification {
+    Empty discontinuity = 1;
+    LaserScan event = 2;
+    Lidar2DSensorServiceSubscribeScansIssue issue = 3;
+  }
+}
+
+message Lidar2DSensorServiceObserveStatusRequest {
+  string sensor_id = 1;
+}
+
+message Lidar2DSensorServiceObserveStatusIssue {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message Lidar2DSensorServiceObserveStatusNotificationStale {
+  Lidar2DSensorServiceObserveStatusIssue issue = 1;
+  optional Lidar2DStatus last = 2;
+}
+
+message Lidar2DSensorServiceObserveStatusNotification {
+  oneof snapshot {
+    Lidar2DStatus current = 1;
+    Lidar2DSensorServiceObserveStatusNotificationStale stale = 2;
+  }
+}
+
+message Empty {}
+
+message CameraDeviceInfo {
+  string camera_id = 1;
+  optional string model = 2;
+  repeated StreamDescriptor supported_streams = 3;
+  CameraType type = 4;
+  optional string vendor = 5;
+}
+
+message StreamDescriptor {
+  string stream_id = 1;
+  StreamType type = 2;
+  Viewpoint viewpoint = 3;
+}
+
+message CameraStatus {
+  repeated string active_streams = 1;
+  string camera_id = 2;
+  CameraState state = 3;
+  int64 timestamp = 4;
+}
+
+message CameraFrame {
+  bytes data = 1;
+  string encoding = 2;
+  string frame_id = 3;
+  uint32 height = 4;
+  bool is_big_endian = 5;
+  uint32 step = 6;
+  string stream_id = 7;
+  int64 timestamp = 8;
+  uint32 width = 9;
+}
+
+message StreamProfile {
+  string encoding = 1;
+  uint32 frame_rate = 2;
+  uint32 height = 3;
+  string stream_id = 4;
+  StreamType type = 5;
+  Viewpoint viewpoint = 6;
+  uint32 width = 7;
+}
+
+message StreamSettings {
+  optional bool auto_exposure = 1;
+  optional bool auto_white_balance = 2;
+  optional uint32 exposure_time_us = 3;
+  optional double gain = 4;
+  string stream_id = 5;
+  optional uint32 white_balance_temperature = 6;
+}
+
+message CameraCalibration {
+  uint32 binning_x = 1;
+  uint32 binning_y = 2;
+  repeated double d = 3;
+  string distortion_model = 4;
+  string frame_id = 5;
+  uint32 height = 6;
+  repeated double k = 7;
+  repeated double p = 8;
+  repeated double r = 9;
+  RegionOfInterest roi = 10;
+  string stream_id = 11;
+  int64 timestamp = 12;
+  uint32 width = 13;
+}
+
+message RegionOfInterest {
+  bool do_rectify = 1;
+  uint32 height = 2;
+  uint32 width = 3;
+  uint32 x_offset = 4;
+  uint32 y_offset = 5;
+}
+
+message ChassisVelocity {
+  double angular_z = 1;
+  double linear_x = 2;
+  double linear_y = 3;
+}
+
+message ChassisDeviceInfo {
+  string chassis_id = 1;
+  ChassisKinematicType kinematic_type = 2;
+  double max_angular_speed_z = 3;
+  double max_linear_speed_x = 4;
+  double max_linear_speed_y = 5;
+  optional double track_width = 6;
+  optional double wheel_base = 7;
+}
+
+message ChassisStatus {
+  bool estop = 1;
+  bool fault = 2;
+  ChassisMode mode = 3;
+  bool moving = 4;
+  int64 timestamp = 5;
+}
+
+message Odometry {
+  string child_frame_id = 1;
+  string frame_id = 2;
+  .rosa.geometry.grpc.PoseWithCovariance pose = 3;
+  int64 timestamp = 4;
+  .rosa.geometry.grpc.TwistWithCovariance twist = 5;
+}
+
+message ImuMeasurement {
+  .rosa.geometry.grpc.Vector3 angular_velocity = 1;
+  ImuMeasurementAngularVelocityCovarianceOption angular_velocity_covariance = 2;
+  string frame_id = 3;
+  .rosa.geometry.grpc.Vector3 linear_acceleration = 4;
+  ImuMeasurementLinearAccelerationCovarianceOption linear_acceleration_covariance = 5;
+  optional .rosa.geometry.grpc.Vector3 magnetic_field = 6;
+  ImuMeasurementMagneticFieldCovarianceOption magnetic_field_covariance = 7;
+  optional .rosa.geometry.grpc.Quaternion orientation = 8;
+  ImuMeasurementOrientationCovarianceOption orientation_covariance = 9;
+  string sensor_id = 10;
+  optional double temperature = 11;
+  int64 timestamp = 12;
+}
+
+message ImuDeviceInfo {
+  optional string model = 1;
+  double nominal_rate_hz = 2;
+  string sensor_id = 3;
+  bool supports_magnetometer = 4;
+  bool supports_orientation = 5;
+  bool supports_temperature = 6;
+  optional string vendor = 7;
+}
+
+message ImuSensorStatus {
+  string sensor_id = 1;
+  ImuSensorState state = 2;
+  int64 timestamp = 3;
+}
+
+message JointStatusGroup {
+  uint64 sequence = 1;
+  repeated JointStatus statuses = 2;
+  int64 timestamp = 3;
+}
+
+message JointStatus {
+  bool enabled = 1;
+  bool estop = 2;
+  bool fault = 3;
+  string joint_id = 4;
+  bool moving = 5;
+}
+
+message JointStateGroup {
+  uint64 sequence = 1;
+  repeated JointState states = 2;
+  int64 timestamp = 3;
+}
+
+message JointState {
+  optional double effort = 1;
+  string joint_id = 2;
+  double position = 3;
+  optional double velocity = 4;
+}
+
+message JointTarget {
+  optional double effort = 1;
+  string joint_id = 2;
+  optional double position = 3;
+  optional double velocity = 4;
+}
+
+message Lidar2DDeviceInfo {
+  double max_frequency = 1;
+  double max_range = 2;
+  double min_frequency = 3;
+  double min_range = 4;
+  optional string model = 5;
+  string sensor_id = 6;
+  bool supports_intensity = 7;
+  optional string vendor = 8;
+}
+
+message Lidar2DStatus {
+  double current_frequency = 1;
+  optional double motor_rpm = 2;
+  string sensor_id = 3;
+  Lidar2DState state = 4;
+  int64 timestamp = 5;
+}
+
+message LaserScan {
+  double angle_increment = 1;
+  double angle_max = 2;
+  double angle_min = 3;
+  string frame_id = 4;
+  repeated float intensities = 5;
+  double range_max = 6;
+  double range_min = 7;
+  repeated float ranges = 8;
+  double scan_time = 9;
+  string sensor_id = 10;
+  double time_increment = 11;
+  int64 timestamp = 12;
+}
+
+enum CameraType {
+  CAMERA_TYPE_MONOCULAR = 0;
+  CAMERA_TYPE_STEREO = 1;
+  CAMERA_TYPE_RGBD = 2;
+  CAMERA_TYPE_STEREO_RGBD = 3;
+  CAMERA_TYPE_TOF = 4;
+}
+
+enum StreamType {
+  STREAM_TYPE_MONOCHROME = 0;
+  STREAM_TYPE_COLOR = 1;
+  STREAM_TYPE_DEPTH = 2;
+  STREAM_TYPE_INFRARED = 3;
+  STREAM_TYPE_CONFIDENCE = 4;
+}
+
+enum Viewpoint {
+  VIEWPOINT_CENTER = 0;
+  VIEWPOINT_LEFT = 1;
+  VIEWPOINT_RIGHT = 2;
+}
+
+enum CameraControlError {
+  CAMERA_CONTROL_ERROR_DEVICE_NOT_FOUND = 0;
+  CAMERA_CONTROL_ERROR_DEVICE_DISCONNECTED = 1;
+  CAMERA_CONTROL_ERROR_PERMISSION_DENIED = 2;
+  CAMERA_CONTROL_ERROR_DEVICE_BUSY = 3;
+  CAMERA_CONTROL_ERROR_HARDWARE_FAULT = 4;
+  CAMERA_CONTROL_ERROR_TIMEOUT = 5;
+}
+
+enum CameraState {
+  CAMERA_STATE_CLOSED = 0;
+  CAMERA_STATE_OPEN = 1;
+  CAMERA_STATE_STREAMING = 2;
+  CAMERA_STATE_FAULTED = 3;
+}
+
+enum StreamControlError {
+  STREAM_CONTROL_ERROR_CAMERA_NOT_OPEN = 0;
+  STREAM_CONTROL_ERROR_STREAM_NOT_FOUND = 1;
+  STREAM_CONTROL_ERROR_STREAM_ALREADY_ACTIVE = 2;
+  STREAM_CONTROL_ERROR_DEVICE_BUSY = 3;
+  STREAM_CONTROL_ERROR_HARDWARE_FAULT = 4;
+}
+
+enum CaptureError {
+  CAPTURE_ERROR_CAMERA_NOT_OPEN = 0;
+  CAPTURE_ERROR_STREAM_NOT_FOUND = 1;
+  CAPTURE_ERROR_STREAM_NOT_ACTIVE = 2;
+  CAPTURE_ERROR_TIMEOUT = 3;
+  CAPTURE_ERROR_HARDWARE_FAULT = 4;
+}
+
+enum StreamProfileError {
+  STREAM_PROFILE_ERROR_CAMERA_NOT_OPEN = 0;
+  STREAM_PROFILE_ERROR_STREAM_NOT_FOUND = 1;
+  STREAM_PROFILE_ERROR_STREAM_ALREADY_ACTIVE = 2;
+  STREAM_PROFILE_ERROR_UNSUPPORTED_PROFILE = 3;
+  STREAM_PROFILE_ERROR_DEVICE_BUSY = 4;
+  STREAM_PROFILE_ERROR_HARDWARE_FAULT = 5;
+}
+
+enum StreamSettingsError {
+  STREAM_SETTINGS_ERROR_CAMERA_NOT_OPEN = 0;
+  STREAM_SETTINGS_ERROR_STREAM_NOT_FOUND = 1;
+  STREAM_SETTINGS_ERROR_UNSUPPORTED_PARAMETER = 2;
+  STREAM_SETTINGS_ERROR_PARAMETER_OUT_OF_RANGE = 3;
+  STREAM_SETTINGS_ERROR_PARAMETER_CONFLICT = 4;
+  STREAM_SETTINGS_ERROR_HARDWARE_FAULT = 5;
+}
+
+enum CalibrationError {
+  CALIBRATION_ERROR_CAMERA_NOT_OPEN = 0;
+  CALIBRATION_ERROR_STREAM_NOT_FOUND = 1;
+  CALIBRATION_ERROR_INVALID_CALIBRATION_DATA = 2;
+  CALIBRATION_ERROR_PERSISTENCE_FAILED = 3;
+}
+
+enum ChassisKinematicType {
+  CHASSIS_KINEMATIC_TYPE_DIFFERENTIAL = 0;
+  CHASSIS_KINEMATIC_TYPE_OMNIDIRECTIONAL = 1;
+  CHASSIS_KINEMATIC_TYPE_MECANUM = 2;
+  CHASSIS_KINEMATIC_TYPE_ACKERMANN = 3;
+}
+
+enum ChassisMode {
+  CHASSIS_MODE_AUTONOMOUS = 0;
+  CHASSIS_MODE_FREE_DRIVE = 1;
+  CHASSIS_MODE_PARKED = 2;
+  CHASSIS_MODE_ESTOPPED = 3;
+}
+
+enum DriveError {
+  DRIVE_ERROR_ESTOPPED = 0;
+  DRIVE_ERROR_FAULTED = 1;
+  DRIVE_ERROR_VELOCITY_OUT_OF_LIMIT = 2;
+  DRIVE_ERROR_NON_HOLONOMIC_CONSTRAINT_VIOLATION = 3;
+}
+
+enum FreeDriveError {
+  FREE_DRIVE_ERROR_ESTOPPED = 0;
+  FREE_DRIVE_ERROR_FAULTED = 1;
+}
+
+enum ParkError {
+  PARK_ERROR_MOVING = 0;
+  PARK_ERROR_FAULTED = 1;
+}
+
+enum ResetEstopError {
+  RESET_ESTOP_ERROR_ESTOP_PHYSICAL_ACTIVE = 0;
+  RESET_ESTOP_ERROR_FAULTED = 1;
+}
+
+enum ResetOdometryError {
+  RESET_ODOMETRY_ERROR_FAULTED = 0;
+}
+
+enum ImuSensorState {
+  IMU_SENSOR_STATE_HEALTHY = 0;
+  IMU_SENSOR_STATE_CALIBRATING = 1;
+  IMU_SENSOR_STATE_FAULTED = 2;
+}
+
+enum ImuCalibrationError {
+  IMU_CALIBRATION_ERROR_MOTION_DETECTED = 0;
+  IMU_CALIBRATION_ERROR_DEVICE_BUSY = 1;
+  IMU_CALIBRATION_ERROR_HARDWARE_FAULT = 2;
+  IMU_CALIBRATION_ERROR_TIMEOUT = 3;
+}
+
+enum EnableJointError {
+  ENABLE_JOINT_ERROR_JOINT_NOT_FOUND = 0;
+  ENABLE_JOINT_ERROR_ESTOPPED = 1;
+  ENABLE_JOINT_ERROR_FAULTED = 2;
+}
+
+enum SetJointTargetError {
+  SET_JOINT_TARGET_ERROR_INVALID_TARGET = 0;
+  SET_JOINT_TARGET_ERROR_JOINT_NOT_FOUND = 1;
+  SET_JOINT_TARGET_ERROR_TARGET_OUT_OF_LIMIT = 2;
+  SET_JOINT_TARGET_ERROR_DISABLED = 3;
+  SET_JOINT_TARGET_ERROR_FAULTED = 4;
+  SET_JOINT_TARGET_ERROR_ESTOPPED = 5;
+}
+
+enum Lidar2DState {
+  LIDAR2_DSTATE_STANDBY = 0;
+  LIDAR2_DSTATE_SCANNING = 1;
+  LIDAR2_DSTATE_FAULTED = 2;
+}
+
+enum ScanControlError {
+  SCAN_CONTROL_ERROR_ALREADY_SCANNING = 0;
+  SCAN_CONTROL_ERROR_DEVICE_BUSY = 1;
+  SCAN_CONTROL_ERROR_HARDWARE_FAULT = 2;
+}
+
+enum ScanFrequencyError {
+  SCAN_FREQUENCY_ERROR_FREQUENCY_OUT_OF_RANGE = 0;
+  SCAN_FREQUENCY_ERROR_DEVICE_BUSY = 1;
+  SCAN_FREQUENCY_ERROR_HARDWARE_FAULT = 2;
+}
+
+enum TransportError {
+  TRANSPORT_ERROR_CANCELLED = 0;
+  TRANSPORT_ERROR_UNKNOWN = 1;
+  TRANSPORT_ERROR_INVALID_ARGUMENT = 2;
+  TRANSPORT_ERROR_DEADLINE_EXCEEDED = 3;
+  TRANSPORT_ERROR_NOT_FOUND = 4;
+  TRANSPORT_ERROR_ALREADY_EXISTS = 5;
+  TRANSPORT_ERROR_PERMISSION_DENIED = 6;
+  TRANSPORT_ERROR_RESOURCE_EXHAUSTED = 7;
+  TRANSPORT_ERROR_FAILED_PRECONDITION = 8;
+  TRANSPORT_ERROR_ABORTED = 9;
+  TRANSPORT_ERROR_OUT_OF_RANGE = 10;
+  TRANSPORT_ERROR_UNIMPLEMENTED = 11;
+  TRANSPORT_ERROR_INTERNAL = 12;
+  TRANSPORT_ERROR_UNAVAILABLE = 13;
+  TRANSPORT_ERROR_UNAUTHENTICATED = 14;
+}

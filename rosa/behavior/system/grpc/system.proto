@@ -1,0 +1,269 @@
+// ts2x-generated: DO NOT EDIT.
+syntax = "proto3";
+
+package rosa.behavior.system.grpc;
+import "rosa/behavior/grpc/behavior.proto";
+
+option java_package = "rosa.behavior.system.grpc";
+option java_multiple_files = true;
+option java_outer_classname = "Ts2xWireSchema";
+
+service SkillScheduler {
+  rpc ClearResumeIntervention (SkillSchedulerClearResumeInterventionRequest) returns (SkillSchedulerClearResumeInterventionResponse);
+  rpc GetInFlightSkillExecution (SkillSchedulerGetInFlightSkillExecutionRequest) returns (SkillSchedulerGetInFlightSkillExecutionResponse);
+  rpc ListInFlightSkillExecutions (SkillSchedulerListInFlightSkillExecutionsRequest) returns (SkillSchedulerListInFlightSkillExecutionsResponse);
+  rpc ObserveSkillStatus (SkillSchedulerObserveSkillStatusRequest) returns (stream SkillSchedulerObserveSkillStatusNotification);
+  rpc PauseSkill (SkillSchedulerPauseSkillRequest) returns (SkillSchedulerPauseSkillResponse);
+  rpc QueryResumeInterventionRequired (SkillSchedulerQueryResumeInterventionRequiredRequest) returns (SkillSchedulerQueryResumeInterventionRequiredResponse);
+  rpc RestoreSkill (SkillSchedulerRestoreSkillRequest) returns (SkillSchedulerRestoreSkillResponse);
+  rpc ResumeSkill (SkillSchedulerResumeSkillRequest) returns (SkillSchedulerResumeSkillResponse);
+  rpc StartSkill (SkillSchedulerStartSkillRequest) returns (SkillSchedulerStartSkillResponse);
+  rpc StopSkill (SkillSchedulerStopSkillRequest) returns (SkillSchedulerStopSkillResponse);
+}
+
+message SkillSchedulerStartSkillRequest {
+  optional string instruction = 1;
+  .rosa.behavior.grpc.SkillRef skill_ref = 2;
+}
+
+message SkillSchedulerStartSkillError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    StartSkillError start_skill_error = 4;
+  }
+}
+
+message SkillSchedulerStartSkillResponse {
+  oneof result {
+    SkillSchedulerStartSkillError error = 1;
+    .rosa.behavior.grpc.SkillExecution ok = 2;
+  }
+}
+
+message SkillSchedulerRestoreSkillRequest {
+  string checkpoint = 1;
+  optional string instruction = 2;
+  .rosa.behavior.grpc.SkillRef skill_ref = 3;
+}
+
+message SkillSchedulerRestoreSkillError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    RestoreSkillError restore_skill_error = 4;
+  }
+}
+
+message SkillSchedulerRestoreSkillResponse {
+  oneof result {
+    SkillSchedulerRestoreSkillError error = 1;
+    .rosa.behavior.grpc.SkillExecution ok = 2;
+  }
+}
+
+message SkillSchedulerPauseSkillRequest {
+  string execution_id = 1;
+}
+
+message SkillSchedulerPauseSkillError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    SkillSchedulingError skill_scheduling_error = 4;
+  }
+}
+
+message SkillSchedulerPauseSkillResponse {
+  oneof result {
+    SkillSchedulerPauseSkillError error = 1;
+  }
+}
+
+message SkillSchedulerResumeSkillRequest {
+  string execution_id = 1;
+}
+
+message SkillSchedulerResumeSkillError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    SkillSchedulingError skill_scheduling_error = 4;
+  }
+}
+
+message SkillSchedulerResumeSkillResponse {
+  oneof result {
+    SkillSchedulerResumeSkillError error = 1;
+  }
+}
+
+message SkillSchedulerClearResumeInterventionRequest {
+  string execution_id = 1;
+}
+
+message SkillSchedulerClearResumeInterventionError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    SkillSchedulingError skill_scheduling_error = 4;
+  }
+}
+
+message SkillSchedulerClearResumeInterventionResponse {
+  oneof result {
+    SkillSchedulerClearResumeInterventionError error = 1;
+  }
+}
+
+message SkillSchedulerStopSkillRequest {
+  string execution_id = 1;
+}
+
+message SkillSchedulerStopSkillError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    SkillSchedulingError skill_scheduling_error = 4;
+  }
+}
+
+message SkillSchedulerStopSkillResponse {
+  oneof result {
+    SkillSchedulerStopSkillError error = 1;
+  }
+}
+
+message SkillSchedulerListInFlightSkillExecutionsRequest {}
+
+message SkillSchedulerListInFlightSkillExecutionsResponseOkCollection {
+  repeated .rosa.behavior.grpc.SkillExecution value = 1;
+}
+
+message SkillSchedulerListInFlightSkillExecutionsError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message SkillSchedulerListInFlightSkillExecutionsResponse {
+  oneof result {
+    SkillSchedulerListInFlightSkillExecutionsError error = 1;
+    SkillSchedulerListInFlightSkillExecutionsResponseOkCollection ok = 2;
+  }
+}
+
+message SkillSchedulerGetInFlightSkillExecutionRequest {
+  string execution_id = 1;
+}
+
+message SkillSchedulerGetInFlightSkillExecutionError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+  }
+}
+
+message SkillSchedulerGetInFlightSkillExecutionResponse {
+  oneof result {
+    SkillSchedulerGetInFlightSkillExecutionError error = 1;
+    .rosa.behavior.grpc.SkillExecution ok = 2;
+  }
+}
+
+message SkillSchedulerObserveSkillStatusRequest {
+  string execution_id = 1;
+}
+
+message SkillSchedulerObserveSkillStatusIssue {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    SkillObservationError skill_observation_error = 4;
+  }
+}
+
+message SkillSchedulerObserveSkillStatusNotificationStale {
+  SkillSchedulerObserveSkillStatusIssue issue = 1;
+  optional .rosa.behavior.grpc.SkillStatus last = 2;
+}
+
+message SkillSchedulerObserveSkillStatusNotification {
+  oneof snapshot {
+    .rosa.behavior.grpc.SkillStatus current = 1;
+    SkillSchedulerObserveSkillStatusNotificationStale stale = 2;
+  }
+}
+
+message SkillSchedulerQueryResumeInterventionRequiredRequest {
+  string execution_id = 1;
+}
+
+message SkillSchedulerQueryResumeInterventionRequiredError {
+  int32 code = 2;
+  string message = 3;
+  oneof reason {
+    TransportError transport_error = 1;
+    SkillObservationError skill_observation_error = 4;
+  }
+}
+
+message SkillSchedulerQueryResumeInterventionRequiredResponse {
+  oneof result {
+    SkillSchedulerQueryResumeInterventionRequiredError error = 1;
+    bool ok = 2;
+  }
+}
+
+enum SkillObservationError {
+  SKILL_OBSERVATION_ERROR_SKILL_EXECUTION_NOT_FOUND = 0;
+}
+
+enum StartSkillError {
+  START_SKILL_ERROR_SKILL_NOT_AVAILABLE = 0;
+  START_SKILL_ERROR_INSTRUCTION_VALIDATION_FAILED = 1;
+  START_SKILL_ERROR_SKILL_CONCURRENCY_CONFLICT = 2;
+}
+
+enum RestoreSkillError {
+  RESTORE_SKILL_ERROR_SKILL_NOT_AVAILABLE = 0;
+  RESTORE_SKILL_ERROR_RESTORE_NOT_SUPPORTED = 1;
+  RESTORE_SKILL_ERROR_INSTRUCTION_VALIDATION_FAILED = 2;
+  RESTORE_SKILL_ERROR_SKILL_CONCURRENCY_CONFLICT = 3;
+}
+
+enum SkillSchedulingError {
+  SKILL_SCHEDULING_ERROR_SKILL_EXECUTION_NOT_FOUND = 0;
+  SKILL_SCHEDULING_ERROR_SKILL_EXECUTION_ALREADY_TERMINATED = 1;
+  SKILL_SCHEDULING_ERROR_PAUSE_NOT_SUPPORTED = 2;
+  SKILL_SCHEDULING_ERROR_INVALID_SKILL_EXECUTION_STATE = 3;
+  SKILL_SCHEDULING_ERROR_RESUME_INTERVENTION_REQUIRED = 4;
+}
+
+enum TransportError {
+  TRANSPORT_ERROR_CANCELLED = 0;
+  TRANSPORT_ERROR_UNKNOWN = 1;
+  TRANSPORT_ERROR_INVALID_ARGUMENT = 2;
+  TRANSPORT_ERROR_DEADLINE_EXCEEDED = 3;
+  TRANSPORT_ERROR_NOT_FOUND = 4;
+  TRANSPORT_ERROR_ALREADY_EXISTS = 5;
+  TRANSPORT_ERROR_PERMISSION_DENIED = 6;
+  TRANSPORT_ERROR_RESOURCE_EXHAUSTED = 7;
+  TRANSPORT_ERROR_FAILED_PRECONDITION = 8;
+  TRANSPORT_ERROR_ABORTED = 9;
+  TRANSPORT_ERROR_OUT_OF_RANGE = 10;
+  TRANSPORT_ERROR_UNIMPLEMENTED = 11;
+  TRANSPORT_ERROR_INTERNAL = 12;
+  TRANSPORT_ERROR_UNAVAILABLE = 13;
+  TRANSPORT_ERROR_UNAUTHENTICATED = 14;
+}
