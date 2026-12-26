@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING
 
-from rosa import Failure, Result
+from rosa.runtime.result import Failure, Result
 from rosa.runtime.runtime_common import RuntimeFailure
 
 if TYPE_CHECKING:
@@ -35,8 +35,8 @@ class BehaviorContext:
     """Registers and unregisters Python Skill packages with C++ Behavior.
 
     Keep one BehaviorContext for a Runtime. SkillHosting uses that Runtime's
-    AppContext for generic service discovery and its ServiceRuntimeContext to
-    publish the local SkillHost service.
+    AppContext to discover SkillHostGateway and manages an outbound host
+    session for receiving lifecycle commands and reporting execution status.
     """
 
     def __init__(self, runtime: RosaRuntime) -> None:

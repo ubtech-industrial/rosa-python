@@ -9,8 +9,9 @@ from enum import IntEnum
 from types import MappingProxyType
 from typing import Any, Callable, Generic, Mapping, Protocol, TypeVar
 
-from rosa import Failure, Result
+from rosa.remote import ServiceBinding as RemoteServiceBinding
 from rosa.runtime.hosting import ServiceHost
+from rosa.runtime.result import Failure, Result
 from rosa.service.service_types import EndpointKind, Iceoryx2Locator, ServiceKey
 
 T = TypeVar("T")
@@ -54,10 +55,10 @@ BroadcastPolicy = BroadcastAllSuccess | BroadcastAllEqual
 
 
 class GrpcProxyFactory(Protocol):
-    """Builds a gRPC client from a channel and the Runtime RPC timeout."""
+    """Builds a gRPC client from a Session or channel."""
 
-    def __call__(self, channel: Any, *, unary_timeout: float) -> Any:
-        """Construct a gRPC proxy for a channel."""
+    def __call__(self, session: Any, /) -> Any:
+        """Construct a gRPC proxy for a session or channel."""
         ...
 
 
@@ -119,9 +120,35 @@ class ServiceBinding(Generic[InterfaceT]):
     channel: EndpointKind = EndpointKind.grpc
     method_policies: Mapping[str, BroadcastPolicy] = field(default_factory=dict)
     locator_validator: Callable[[Any], Result[None, Any]] | None = None
+    remote_binding: RemoteServiceBinding[InterfaceT] | None = None
+
+    @classmethod
+    def from_remote(
+        cls,
+        remote_binding: RemoteServiceBinding[InterfaceT],
+        *,
+        key: ServiceKey,
+        contract_version: str | None = "1",
+        method_policies: Mapping[str, BroadcastPolicy] = MappingProxyType({}),
+        servicer_factory: Callable[[Any], Any] | None = None,
+        add_servicer: Callable[[Any, Any], None] | None = None,
+    ) -> ServiceBinding[InterfaceT]:
+        """Construct a Runtime ``ServiceBinding`` from a ts2x-generated remote binding."""
+        return cls(
+            interface=remote_binding.interface,
+            key=key,
+            contract_version=contract_version,
+            protocol_fqn=remote_binding.metadata.wire_service_fqn,
+            grpc_proxy_factory=remote_binding.create_client,
+            servicer_factory=servicer_factory,
+            add_servicer=add_servicer,
+            channel=EndpointKind.grpc,
+            method_policies=method_policies,
+            remote_binding=remote_binding,
+        )
 
     def __post_init__(self) -> None:
-        """Normalize selector attributes after construction."""
+        """Freeze method policies after construction."""
         object.__setattr__(self, "method_policies", MappingProxyType(dict(self.method_policies)))
 
     def validate(self) -> Result[None, BindingFailure]:
@@ -238,6 +265,28 @@ class ServiceBinding(Generic[InterfaceT]):
                     "BroadcastAllEqual.compare must be callable",
                 )
             )
+        if self.remote_binding is not None:
+            if not isinstance(self.remote_binding, RemoteServiceBinding):
+                return Result(
+                    error=_failure(
+                        BindingFailure.INVALID_FACTORY,
+                        "remote_binding must be a rosa.remote.ServiceBinding",
+                    )
+                )
+            if self.channel is not EndpointKind.grpc:
+                return Result(
+                    error=_failure(
+                        BindingFailure.INVALID_FACTORY,
+                        "remote_binding is only supported for gRPC bindings",
+                    )
+                )
+            if self.remote_binding.interface is not self.interface:
+                return Result(
+                    error=_failure(
+                        BindingFailure.INVALID_SERVICE,
+                        "remote_binding interface must match ServiceBinding interface",
+                    )
+                )
         return Result()
 
 

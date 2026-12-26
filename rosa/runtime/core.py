@@ -5,8 +5,9 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from rosa import Failure
+from rosa.context import AppContext, ServiceRuntimeContext
 from rosa.runtime.bindings import BindingCatalog, ImplementationBinding
+from rosa.runtime.result import Failure
 from rosa.runtime.runtime_common import RuntimeConfig, RuntimeFailure
 from rosa.runtime.runtime_hosting import ServiceLease, RuntimeHostingMixin
 from rosa.runtime.runtime_session import RuntimeSessionMixin
@@ -34,8 +35,6 @@ class RosaRuntime(
         grpc_module: Any | None = None,
         iceoryx2_module: Any | None = None,
     ) -> None:
-        from rosa.context import AppContext, ServiceRuntimeContext
-
         self.config = config
         self.bindings = bindings
         self._clients = clients

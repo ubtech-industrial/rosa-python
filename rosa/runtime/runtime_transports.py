@@ -6,8 +6,10 @@ import ipaddress
 import socket
 from typing import Any, TYPE_CHECKING, cast
 
-from rosa import Failure, Result
+from rosa import Duration
+from rosa.remote import SessionOptions, open_session
 from rosa.runtime.bindings import ServiceBinding
+from rosa.runtime.result import Result
 from rosa.runtime.runtime_common import (
     RuntimeFailure,
     failure,
@@ -19,21 +21,37 @@ if TYPE_CHECKING:
     from rosa.runtime.core import RosaRuntime
 
 
+def _session_options(unary_timeout: float) -> SessionOptions:
+    ticks = max(1, int(round(unary_timeout * 1_000_000_000)))
+    return SessionOptions(default_timeout=Duration.from_nanoseconds(ticks))
+
+
+def _is_real_grpc_module(grpc_module: Any) -> bool:
+    try:
+        import grpc as real_grpc
+    except ImportError:
+        return False
+    return grpc_module is real_grpc
+
+
 class GeneratedClients:
     """Lazy adapter over rosa-python generated gRPC clients."""
 
     @classmethod
     def create(
-        cls, target: str, unary_timeout: float, grpc_module: Any | None
+        cls,
+        target: str,
+        unary_timeout_or_options: float | SessionOptions,
+        grpc_module: Any | None,
     ) -> Result[GeneratedClients, RuntimeFailure]:
         """Build generated clients, returning missing bindings as a failure."""
         try:
             if grpc_module is None:
                 import grpc as grpc_module
-            from rosa.service.internal.registration_service_proxy import (
+            from rosa.service._internal.registration_service_client import (
                 RegistrationServiceClient,
             )
-            from rosa.service.internal.service_resolver_proxy import (
+            from rosa.service._internal.service_resolver_client import (
                 ServiceResolverClient,
             )
         except ImportError as error:
@@ -43,12 +61,16 @@ class GeneratedClients:
                     f"ROSA gRPC runtime requires grpcio and the generated rosa package: {error}",
                 )
             )
+        options = (
+            unary_timeout_or_options
+            if isinstance(unary_timeout_or_options, SessionOptions)
+            else _session_options(unary_timeout_or_options)
+        )
         try:
             return Result(
                 value=cls(
-                    grpc_module,
                     target,
-                    unary_timeout,
+                    options,
                     RegistrationServiceClient,
                     ServiceResolverClient,
                 )
@@ -58,40 +80,53 @@ class GeneratedClients:
 
     def __init__(
         self,
-        grpc_module: Any,
         target: str,
-        unary_timeout: float,
+        unary_timeout_or_options: float | SessionOptions,
         registration_client: type[Any],
         resolver_client: type[Any],
     ) -> None:
-        self.channel = grpc_module.aio.insecure_channel(target)
-        self.registrar_client = registration_client(self.channel, unary_timeout=unary_timeout)
-        self.resolver_client = resolver_client(self.channel, unary_timeout=unary_timeout)
+        options = (
+            unary_timeout_or_options
+            if isinstance(unary_timeout_or_options, SessionOptions)
+            else _session_options(unary_timeout_or_options)
+        )
+        self.session = open_session(target, options)
+        self.registrar_client = registration_client(self.session)
+        self.resolver_client = resolver_client(self.session)
 
     async def close(self) -> None:
-        """Close generated clients and the shared Registry channel."""
-        await self.registrar_client.close()
-        await self.resolver_client.close()
-        await self.channel.close()
+        """Close the shared Registry session and its bound clients."""
+        await self.session.close()
 
 
 class RuntimeTransportMixin:
     """Connection and proxy operations for runtime transports."""
 
-    def grpc_proxy_client(
-        self: RosaRuntime, binding: ServiceBinding[Any], target: str
-    ) -> Result[Any, RuntimeFailure]:
-        """Return the cached gRPC client or creates it for one endpoint."""
+    def grpc_session(self: RosaRuntime, target: str) -> Result[Any, RuntimeFailure]:
+        """Return the cached ``rosa.remote.Session`` or fake channel for one endpoint."""
         channel = self._proxy_channels.get(target)
         if channel is None:
             try:
                 grpc = self._grpc
                 if grpc is None:
                     return Result(error=failure(RuntimeFailure.NOT_OPEN, "gRPC is unavailable"))
-                channel = grpc.aio.insecure_channel(target)
+                if _is_real_grpc_module(grpc):
+                    channel = open_session(target, self.config.build_session_options())
+                else:
+                    channel = grpc.aio.insecure_channel(target)
             except Exception as error:
                 return Result(error=unexpected_failure("gRPC channel creation", error))
             self._proxy_channels[target] = channel
+        return Result(value=channel)
+
+    def grpc_proxy_client(
+        self: RosaRuntime, binding: ServiceBinding[Any], target: str
+    ) -> Result[Any, RuntimeFailure]:
+        """Return the cached gRPC client or creates it for one endpoint."""
+        session_result = self.grpc_session(target)
+        if session_result.error is not None:
+            return session_result
+        channel = session_result.value
         client_key = (binding.interface, target)
         client = self._proxy_clients.get(client_key)
         if client is None:
@@ -104,10 +139,7 @@ class RuntimeTransportMixin:
                     )
                 )
             try:
-                client = factory(
-                    channel,
-                    unary_timeout=self.config.rpc_timeout_seconds,
-                )
+                client = factory(channel)
             except Exception as error:
                 return Result(error=unexpected_failure("gRPC proxy factory", error))
             self._proxy_clients[client_key] = client
@@ -151,7 +183,7 @@ class RuntimeTransportMixin:
             return Result(value=self._iceoryx2_node)
         if self._iceoryx2 is None:
             try:
-                import iceoryx2
+                import iceoryx2  # ty: ignore[import-not-found]
             except ImportError as error:
                 return Result(
                     error=failure(

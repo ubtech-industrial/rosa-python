@@ -5,8 +5,10 @@ from __future__ import annotations
 from typing import Any, Mapping, TYPE_CHECKING
 from uuid import uuid4
 
-from rosa import Failure, Result
+from rosa.remote import Server
 from rosa.runtime.hosting import RegistrationOptions, ServiceHost
+from rosa.runtime.result import Failure, Result
+from rosa.runtime.runtime_transports import _is_real_grpc_module
 from rosa.runtime.runtime_common import (
     RuntimeFailure,
     binding_failure,
@@ -87,10 +89,15 @@ async def register_service(
             )
         )
     registration_options = options or RegistrationOptions()
+    has_remote_register = (
+        binding.remote_binding is not None and binding.remote_binding.register_to is not None
+    )
+    has_manual_servicer = binding.servicer_factory is not None and binding.add_servicer is not None
     if (
         binding.channel is EndpointKind.grpc
         and registration_options.publication is None
-        and (binding.servicer_factory is None or binding.add_servicer is None)
+        and not has_remote_register
+        and not has_manual_servicer
     ):
         return Result(
             error=failure(
@@ -209,7 +216,12 @@ async def register_service(
             grpc = self._grpc
             servicer_factory = binding.servicer_factory
             add_servicer = binding.add_servicer
-            if grpc is None or servicer_factory is None or add_servicer is None:
+            remote_register = (
+                binding.remote_binding.register_to if binding.remote_binding is not None else None
+            )
+            if grpc is None or (
+                remote_register is None and (servicer_factory is None or add_servicer is None)
+            ):
                 return await self.hosting_failure(
                     RuntimeFailure.HOSTING_FAILED,
                     "gRPC hosting dependencies are unavailable",
@@ -231,11 +243,22 @@ async def register_service(
                     "advertised host is missing",
                     implementation=implementation_object,
                 )
-            server_result = await self.hosting_boundary(
-                "gRPC server creation",
-                lambda: grpc.aio.server(),
-                implementation=implementation_object,
-            )
+            real_grpc = _is_real_grpc_module(grpc)
+            if real_grpc:
+                server_result = await self.hosting_boundary(
+                    "gRPC server creation",
+                    lambda: Server(
+                        f"{self.config.listen_host}:{self.config.listen_port}",
+                        options=self.config.build_server_options(),
+                    ),
+                    implementation=implementation_object,
+                )
+            else:
+                server_result = await self.hosting_boundary(
+                    "gRPC server creation",
+                    lambda: grpc.aio.server(),
+                    implementation=implementation_object,
+                )
             if server_result.error is not None:
                 return server_result
             server = server_result.value
@@ -245,48 +268,83 @@ async def register_service(
                     "gRPC server creation returned no server",
                     implementation=implementation_object,
                 )
-            servicer_result = await self.hosting_boundary(
-                "gRPC servicer factory",
-                lambda: servicer_factory(implementation_object),
-                server=server,
-                implementation=implementation_object,
-            )
-            if servicer_result.error is not None:
-                return servicer_result
-            added = await self.hosting_boundary(
-                "gRPC servicer registration",
-                lambda: add_servicer(servicer_result.value, server),
-                server=server,
-                implementation=implementation_object,
-            )
-            if added.error is not None:
-                return added
-            port_result = await self.hosting_boundary(
-                "gRPC port binding",
-                lambda: server.add_insecure_port(
-                    f"{self.config.listen_host}:{self.config.listen_port}"
-                ),
-                server=server,
-                implementation=implementation_object,
-            )
-            if port_result.error is not None:
-                return port_result
-            port = port_result.value
-            if port is None or port == 0:
-                return await self.hosting_failure(
-                    RuntimeFailure.HOSTING_FAILED,
-                    "gRPC server could not bind its configured address",
+            if real_grpc and remote_register is not None:
+                added = await self.hosting_boundary(
+                    "gRPC servicer registration",
+                    lambda: remote_register(server, implementation_object),
                     server=server,
                     implementation=implementation_object,
                 )
-            started_server = await self.hosting_boundary(
-                "gRPC server start",
-                lambda: server.start(),
-                server=server,
-                implementation=implementation_object,
-            )
-            if started_server.error is not None:
-                return started_server
+                if added.error is not None:
+                    return added
+            else:
+                if servicer_factory is None or add_servicer is None:
+                    return await self.hosting_failure(
+                        RuntimeFailure.HOSTING_FAILED,
+                        "gRPC hosting dependencies are unavailable",
+                        server=server,
+                        implementation=implementation_object,
+                    )
+                servicer_result = await self.hosting_boundary(
+                    "gRPC servicer factory",
+                    lambda: servicer_factory(implementation_object),
+                    server=server,
+                    implementation=implementation_object,
+                )
+                if servicer_result.error is not None:
+                    return servicer_result
+                added = await self.hosting_boundary(
+                    "gRPC servicer registration",
+                    lambda: add_servicer(servicer_result.value, server),
+                    server=server,
+                    implementation=implementation_object,
+                )
+                if added.error is not None:
+                    return added
+            if real_grpc:
+                started_server = await self.hosting_boundary(
+                    "gRPC server start",
+                    lambda: server.start(),
+                    server=server,
+                    implementation=implementation_object,
+                )
+                if started_server.error is not None:
+                    return started_server
+                port = server.port
+                if port is None or port == 0:
+                    return await self.hosting_failure(
+                        RuntimeFailure.HOSTING_FAILED,
+                        "gRPC server could not bind its configured address",
+                        server=server,
+                        implementation=implementation_object,
+                    )
+            else:
+                port_result = await self.hosting_boundary(
+                    "gRPC port binding",
+                    lambda: server.add_insecure_port(
+                        f"{self.config.listen_host}:{self.config.listen_port}"
+                    ),
+                    server=server,
+                    implementation=implementation_object,
+                )
+                if port_result.error is not None:
+                    return port_result
+                port = port_result.value
+                if port is None or port == 0:
+                    return await self.hosting_failure(
+                        RuntimeFailure.HOSTING_FAILED,
+                        "gRPC server could not bind its configured address",
+                        server=server,
+                        implementation=implementation_object,
+                    )
+                started_server = await self.hosting_boundary(
+                    "gRPC server start",
+                    lambda: server.start(),
+                    server=server,
+                    implementation=implementation_object,
+                )
+                if started_server.error is not None:
+                    return started_server
             assert protocol_fqn is not None
             endpoints.append(
                 Endpoint(
@@ -502,9 +560,7 @@ async def register_service(
                 )
             unwrapped = await call_registry(
                 "RegisterService",
-                lambda: clients.registrar_client.proxy.register_service(
-                    session_id, key, descriptor
-                ),
+                lambda: clients.registrar_client.register_service(session_id, key, descriptor),
             )
             if unwrapped.error is not None:
                 if unwrapped.error.reason is RuntimeFailure.TRANSPORT:
@@ -558,7 +614,7 @@ async def register_service(
             self._leases[key] = lease
             state_value = await call_registry(
                 "ReportServiceState(Started)",
-                lambda: clients.registrar_client.proxy.report_service_state(
+                lambda: clients.registrar_client.report_service_state(
                     session_id, key, ServiceState.started
                 ),
             )

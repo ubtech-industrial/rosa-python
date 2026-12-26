@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 from typing import Any, TYPE_CHECKING
 
-from rosa import Failure, Result
+from rosa import Duration, NoError, StateView
+from rosa.remote import ConnectionState
+from rosa.runtime.result import Failure, Result
 from rosa.runtime.runtime_common import (
     LOGGER,
     RuntimeFailure,
@@ -35,6 +37,14 @@ class RuntimeSessionMixin:
         """Returns the most recent keepalive failure, if any."""
         return self._heartbeat_error
 
+    def registry_connection_state(self: RosaRuntime) -> StateView[ConnectionState, NoError] | None:
+        """Observe the Registry ``Session`` connectivity state when available."""
+        session = getattr(self._clients, "session", None)
+        connection_state = getattr(session, "connection_state", None)
+        if callable(connection_state):
+            return connection_state()
+        return None
+
     async def open(self: RosaRuntime) -> Result[None, RuntimeFailure]:
         """Open the Registry lease session; failures are returned as values."""
         return await self.open_runtime()
@@ -56,7 +66,7 @@ class RuntimeSessionMixin:
             if self._clients is None:
                 clients = GeneratedClients.create(
                     self.config.registry_target,
-                    self.config.rpc_timeout_seconds,
+                    self.config.build_session_options(),
                     self._grpc,
                 )
                 if clients.error is not None:
@@ -87,7 +97,7 @@ class RuntimeSessionMixin:
                 )
             unwrapped = await call_registry(
                 "OpenSession",
-                lambda: registry_clients.registrar_client.proxy.open_session(),
+                lambda: registry_clients.registrar_client.open_session(),
             )
             if unwrapped.error is not None:
                 return await self.fail_open(unwrapped.error)
@@ -184,7 +194,7 @@ class RuntimeSessionMixin:
                 return Result(error=session_result.error)
             alive = await call_registry(
                 "KeepAlive",
-                lambda: clients.registrar_client.proxy.keep_alive(session_result.value),
+                lambda: clients.registrar_client.keep_alive(session_result.value),
             )
             if alive.error is not None:
                 if alive.error.code != _UNKNOWN_REGISTRY_SESSION_CODE:
@@ -211,7 +221,7 @@ class RuntimeSessionMixin:
                     "ROSA Runtime has no Registry client",
                 )
             )
-        proxy = clients.registrar_client.proxy
+        proxy = clients.registrar_client
         if self._session_closing:
             if self._session_id is not None:
                 fenced = await self.close_uncertain_session_locked(self._session_id)
@@ -267,7 +277,7 @@ class RuntimeSessionMixin:
             )
         closed = await call_registry(
             "CloseSession(uncertain fence)",
-            lambda: clients.registrar_client.proxy.close_session(session_id),
+            lambda: clients.registrar_client.close_session(session_id),
         )
         if closed.error is not None:
             return Result(error=closed.error)
@@ -282,7 +292,7 @@ class RuntimeSessionMixin:
         """Fence a failed replacement Registry session."""
         if self._clients is None:
             return Result(error=failure)
-        proxy = self._clients.registrar_client.proxy
+        proxy = self._clients.registrar_client
         self._session_closing = True
         closed = await call_registry(
             "CloseSession(recovery rollback)",
@@ -302,8 +312,9 @@ class RuntimeSessionMixin:
         return Result(error=failure)
 
     @staticmethod
-    def heartbeat_interval(nanoseconds: int) -> float:
+    def heartbeat_interval(interval: Duration | int) -> float:
         """Convert a Registry heartbeat interval to seconds."""
+        nanoseconds = interval.ticks if isinstance(interval, Duration) else interval
         if nanoseconds <= 0:
             return _DEFAULT_HEARTBEAT_INTERVAL_SECONDS
         return nanoseconds / 1_000_000_000

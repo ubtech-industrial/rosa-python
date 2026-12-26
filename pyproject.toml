@@ -4,11 +4,11 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rosa"
-version = "0.1.0a1"
+version = "0.2.0a1"
 requires-python = ">=3.12"
 dependencies = [
-  "grpcio==1.59.0",
-  "protobuf==4.25.8",
+  "grpcio==1.86.0",
+  "protobuf==7.36.2",
 ]
 
 [dependency-groups]
@@ -18,38 +18,60 @@ dev = [
 ]
 
 [tool.ruff]
-force-exclude = true
 line-length = 100
+force-exclude = true
 extend-exclude = [
-  "**/*_pb2.py",
-  "**/*_pb2_grpc.py",
+  "rosa/__init__.py",
+  "rosa/_*.py",
+  "rosa/remote/*.py",
   "**/behavior/workflow_*.py",
   "**/behavior/skill_[!or]*.py",
-  "**/behavior/system/skill_scheduler.py",
   "**/data/*.py",
-  "**/geometry/*.py",
-  "**/hardware/*.py",
+  "**/hardware/__init__.py",
+  "**/hardware/camera.py",
+  "**/hardware/chassis.py",
+  "**/hardware/dexterous_hand.py",
+  "**/hardware/end_effector.py",
+  "**/hardware/end_effector_mount.py",
+  "**/hardware/gripper.py",
+  "**/hardware/imu.py",
+  "**/hardware/joint.py",
+  "**/hardware/lidar_2d.py",
+  "**/hardware/light.py",
+  "**/hardware/suction_gripper.py",
   "**/motion/*.py",
   "**/service/*.py",
+  "**/spatial/__init__.py",
+  "**/spatial/geometry.py",
+  "**/spatial/image.py",
+  "**/spatial/optics.py",
+  "**/spatial/static_transforms.py",
+  "**/system/__init__.py",
+  "**/system/calibration.py",
+  "**/system/diagnostic_types.py",
+  "**/system/diagnostics.py",
+  "**/system/self_test.py",
   "**/vision/*.py",
-  "**/internal/*.py",
-  "**/system/internal/*.py",
-  "**/grpc/*.py",
-  "**/grpc/*_pb2.py",
-  "**/grpc/*_pb2_grpc.py",
-  "**/internal/*_codec.py",
+  "**/_internal/*.py",
+  "**/proto/*.py",
+  "**/proto/*_pb2.py",
+  "**/proto/*_pb2_grpc.py",
+  "**/_internal/*_codec.py",
 ]
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F"]
 ignore = ["F401", "F841"]
 
+[tool.ruff.lint.per-file-ignores]
+"tests/*.py" = ["D"]
+
 [tool.ty]
 baseline = "ty-baseline.json"
 
 [tool.ty.src]
 exclude = [
-  "**/grpc/*_pb2.py",
-  "**/grpc/*_pb2_grpc.py",
-  "**/internal/*_codec.py",
+  "**/proto/*_pb2.py",
+  "**/proto/*_pb2_grpc.py",
+  "**/_internal/*_codec.py",
 ]

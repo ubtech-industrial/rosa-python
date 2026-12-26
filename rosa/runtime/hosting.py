@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from enum import IntEnum
 from typing import Any, Callable, Mapping, Protocol, Sequence
 
-from rosa import Failure, Result
+from rosa.runtime.result import Failure, Result
 from rosa.service.service_types import Endpoint
 
 

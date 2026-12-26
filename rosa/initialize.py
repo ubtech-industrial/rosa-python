@@ -6,7 +6,7 @@ import asyncio
 from threading import Lock
 from typing import TYPE_CHECKING, Any
 
-from rosa import Result
+from rosa.runtime.result import Result
 
 if TYPE_CHECKING:
     from rosa.runtime.bindings import BindingCatalog

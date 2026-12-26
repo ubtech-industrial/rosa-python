@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from rosa import Result
 from rosa.context.service_discovery import ServiceDiscoveryMixin
 from rosa.context.service_registration import register_service, unregister_service
+from rosa.runtime.result import Result
 
 if TYPE_CHECKING:
     from rosa.runtime.core import RosaRuntime

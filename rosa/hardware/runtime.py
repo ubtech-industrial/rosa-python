@@ -4,29 +4,32 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
-from rosa import Failure, Result
 from rosa.hardware.camera import CameraService
 from rosa.hardware.chassis import Chassis
+from rosa.hardware.dexterous_hand import DexterousHandService
+from rosa.hardware.end_effector_mount import EndEffectorMountService
 from rosa.hardware.entities import (
     CameraEntity,
-    ImuSensorEntity,
+    ImuEntity,
     JointEntity,
-    Lidar2DSensorEntity,
+    Lidar2DEntity,
     make_camera_entity,
-    make_imu_sensor_entity,
+    make_imu_entity,
     make_joint_entity,
-    make_lidar_2d_sensor_entity,
+    make_lidar_2d_entity,
 )
-from rosa.hardware.imu import ImuSensorService
+from rosa.hardware.gripper import GripperService
+from rosa.hardware.imu import ImuService
 from rosa.hardware.joint import JointControlService
-from rosa.hardware.lidar_2d import Lidar2DSensorService
+from rosa.hardware.lidar_2d import Lidar2DService
+from rosa.hardware.suction_gripper import SuctionGripperService
 from rosa.runtime.bindings import (
-    BindingFailure,
     BindingCatalog,
-    BroadcastAllSuccess,
+    BindingFailure,
     EntityBinding,
     ServiceBinding,
 )
+from rosa.runtime.result import Failure, Result
 from rosa.service.service_types import ServiceKey
 
 
@@ -34,7 +37,7 @@ def add_hardware_bindings(
     catalog: BindingCatalog,
     provider_instances: Mapping[type[Any], str | None],
 ) -> Result[None, BindingFailure]:
-    """Adds explicit gRPC bindings for selected hardware interfaces.
+    """Add explicit gRPC bindings for selected hardware interfaces.
 
     Args:
         catalog: Mutable binding catalog used by a `RosaRuntime`.
@@ -45,39 +48,38 @@ def add_hardware_bindings(
 
     Returns:
         A value result, or a ``BindingFailure`` when the request is invalid.
+
     """
-    from rosa.hardware.internal.camera_service_proxy import CameraServiceClient
-    from rosa.hardware.internal.chassis_proxy import ChassisClient
-    from rosa.hardware.internal.imu_sensor_service_proxy import ImuSensorServiceClient
-    from rosa.hardware.internal.joint_control_service_proxy import (
-        JointControlServiceClient,
+    from rosa.hardware._internal.camera_service_binding import CAMERA_SERVICE_BINDING
+    from rosa.hardware._internal.chassis_binding import CHASSIS_BINDING
+    from rosa.hardware._internal.dexterous_hand_service_binding import (
+        DEXTEROUS_HAND_SERVICE_BINDING,
     )
-    from rosa.hardware.internal.lidar2_d_sensor_service_proxy import (
-        Lidar2DSensorServiceClient,
+    from rosa.hardware._internal.end_effector_mount_service_binding import (
+        END_EFFECTOR_MOUNT_SERVICE_BINDING,
+    )
+    from rosa.hardware._internal.gripper_service_binding import GRIPPER_SERVICE_BINDING
+    from rosa.hardware._internal.imu_service_binding import IMU_SERVICE_BINDING
+    from rosa.hardware._internal.joint_control_service_binding import (
+        JOINT_CONTROL_SERVICE_BINDING,
+    )
+    from rosa.hardware._internal.lidar2_d_service_binding import (
+        LIDAR2_D_SERVICE_BINDING,
+    )
+    from rosa.hardware._internal.suction_gripper_service_binding import (
+        SUCTION_GRIPPER_SERVICE_BINDING,
     )
 
-    specs: dict[type[Any], tuple[str, str, Any]] = {
-        CameraService: (
-            "CameraService",
-            "rosa.hardware.grpc.CameraService",
-            CameraServiceClient,
-        ),
-        Chassis: ("Chassis", "rosa.hardware.grpc.Chassis", ChassisClient),
-        ImuSensorService: (
-            "ImuSensorService",
-            "rosa.hardware.grpc.ImuSensorService",
-            ImuSensorServiceClient,
-        ),
-        JointControlService: (
-            "JointControlService",
-            "rosa.hardware.grpc.JointControlService",
-            JointControlServiceClient,
-        ),
-        Lidar2DSensorService: (
-            "Lidar2DSensorService",
-            "rosa.hardware.grpc.Lidar2DSensorService",
-            Lidar2DSensorServiceClient,
-        ),
+    specs: dict[type[Any], tuple[str, Any]] = {
+        CameraService: ("CameraService", CAMERA_SERVICE_BINDING),
+        Chassis: ("Chassis", CHASSIS_BINDING),
+        DexterousHandService: ("DexterousHandService", DEXTEROUS_HAND_SERVICE_BINDING),
+        EndEffectorMountService: ("EndEffectorMountService", END_EFFECTOR_MOUNT_SERVICE_BINDING),
+        GripperService: ("GripperService", GRIPPER_SERVICE_BINDING),
+        ImuService: ("ImuService", IMU_SERVICE_BINDING),
+        JointControlService: ("JointControlService", JOINT_CONTROL_SERVICE_BINDING),
+        Lidar2DService: ("Lidar2DService", LIDAR2_D_SERVICE_BINDING),
+        SuctionGripperService: ("SuctionGripperService", SUCTION_GRIPPER_SERVICE_BINDING),
     }
     unknown = set(provider_instances).difference(specs)
     if unknown:
@@ -98,22 +100,16 @@ def add_hardware_bindings(
                     f"provider instance is empty for {interface!r}",
                 )
             )
-        name, protocol_fqn, grpc_proxy_factory = specs[interface]
-        binding = ServiceBinding(
-            interface=interface,
+        name, remote_binding = specs[interface]
+        binding = ServiceBinding.from_remote(
+            remote_binding,
             key=ServiceKey(
                 ns="hardware.grpc",
                 name=name,
                 instance=instance or "",
             ),
             contract_version="1",
-            protocol_fqn=protocol_fqn,
-            grpc_proxy_factory=grpc_proxy_factory,
-            method_policies=(
-                {"start_scanning": BroadcastAllSuccess()}
-                if interface is Lidar2DSensorService
-                else {}
-            ),
+            method_policies={},
         )
         validation = binding.validate()
         if validation.error is not None:
@@ -130,22 +126,23 @@ def add_hardware_entity_bindings(
     catalog: BindingCatalog,
     entities: tuple[type[Any], ...] | None = None,
 ) -> Result[None, BindingFailure]:
-    """Adds explicit client-side entity bindings for hardware services.
+    """Add explicit client-side entity bindings for hardware services.
 
     Args:
         catalog: Mutable binding catalog used by a `RosaRuntime`.
         entities: Entity classes to bind. Defaults to `CameraEntity`,
-            `ImuSensorEntity`, `JointEntity`, and `Lidar2DSensorEntity`.
+            `ImuEntity`, `JointEntity`, and `Lidar2DEntity`.
 
     Returns:
         A value result, or a ``BindingFailure`` for unsupported or duplicate
         entity types.
+
     """
     factories = {
         CameraEntity: make_camera_entity,
-        ImuSensorEntity: make_imu_sensor_entity,
+        ImuEntity: make_imu_entity,
         JointEntity: make_joint_entity,
-        Lidar2DSensorEntity: make_lidar_2d_sensor_entity,
+        Lidar2DEntity: make_lidar_2d_entity,
     }
     selected = tuple(factories) if entities is None else entities
     unknown = set(selected).difference(factories)
@@ -157,9 +154,7 @@ def add_hardware_entity_bindings(
                 f"unsupported hardware entity types: {unknown!r}",
             )
         )
-    pending = [
-        EntityBinding(entity=entity, factory=factories[entity]) for entity in selected
-    ]
+    pending = [EntityBinding(entity=entity, factory=factories[entity]) for entity in selected]
     for binding in pending:
         validation = binding.validate()
         if validation.error is not None:

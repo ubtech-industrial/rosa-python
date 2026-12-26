@@ -14,8 +14,18 @@ from enum import IntEnum
 from pathlib import Path
 from typing import Any
 
-from rosa import Failure, Result, TransportError
+from rosa import CallError, Duration
+from rosa.remote import (
+    ClientInterceptor,
+    KeepalivePolicy,
+    ObservationRecoveryPolicy,
+    ServerInterceptor,
+    ServerOptions,
+    SessionOptions,
+    TransportError,
+)
 from rosa.runtime.bindings import BindingFailure
+from rosa.runtime.result import Failure, Result
 from rosa.service.service_types import (
     Endpoint,
     GrpcLocator,
@@ -168,24 +178,36 @@ async def call_registry(
     operation: str,
     call: Any,
 ) -> Result[Any, RuntimeFailure]:
-    """Convert exceptions and generated Registry results at one boundary."""
-    called = await call_external(operation, call)
-    if called.error is not None:
-        return Result(error=called.error)
-    return registry_value(called.value, operation)
+    """Convert exceptions and generated Registry CallErrors at one boundary."""
+    try:
+        called = call()
+        if inspect.isawaitable(called):
+            called = await called
+    except asyncio.CancelledError:
+        raise
+    except CallError as error:
+        reason = (
+            RuntimeFailure.TRANSPORT
+            if isinstance(error.reason, TransportError)
+            else RuntimeFailure.INTERNAL
+        )
+        return Result(
+            error=failure(
+                reason,
+                f"{operation} failed: {error.message or error.reason!r}",
+                error.code,
+            )
+        )
+    except Exception as error:
+        return Result(error=failure(RuntimeFailure.INTERNAL, f"{operation} failed: {error!r}"))
+    return Result(value=called)
 
 
 def registry_value(result: Any, operation: str) -> Result[Any, RuntimeFailure]:
-    """Decode a generated Registry Result without leaking codec exceptions."""
-    try:
+    """Wrap a Registry value or unwrap a local Result without raising."""
+    if isinstance(result, Result):
         return value(result, operation)
-    except Exception as error:
-        return Result(
-            error=failure(
-                RuntimeFailure.INTERNAL,
-                f"{operation} Registry response could not be decoded: {error!r}",
-            )
-        )
+    return Result(value=result)
 
 
 def registry_resolution_failure(
@@ -222,6 +244,36 @@ class RuntimeConfig:
     listen_host: str = "0.0.0.0"
     listen_port: int = 0
     rpc_timeout_seconds: float = 5.0
+    keepalive: KeepalivePolicy | None = KeepalivePolicy.balanced()
+    observation_recovery: ObservationRecoveryPolicy = ObservationRecoveryPolicy()
+    shutdown_grace_seconds: float = 2.0
+    target_refresh_interval_seconds: float = 2.0
+    client_interceptors: tuple[ClientInterceptor, ...] = ()
+    server_interceptors: tuple[ServerInterceptor, ...] = ()
+    session_options: SessionOptions | None = None
+    server_options: ServerOptions | None = None
+
+    def build_session_options(self) -> SessionOptions:
+        """Build ``rosa.remote.SessionOptions`` from this runtime configuration."""
+        if self.session_options is not None:
+            return self.session_options
+        ticks = max(1, int(round(self.rpc_timeout_seconds * 1_000_000_000)))
+        return SessionOptions(
+            default_timeout=Duration.from_nanoseconds(ticks),
+            observation_recovery_policy=self.observation_recovery,
+            keepalive=self.keepalive,
+            interceptors=self.client_interceptors,
+        )
+
+    def build_server_options(self) -> ServerOptions:
+        """Build ``rosa.remote.ServerOptions`` from this runtime configuration."""
+        if self.server_options is not None:
+            return self.server_options
+        ticks = max(0, int(round(self.shutdown_grace_seconds * 1_000_000_000)))
+        return ServerOptions(
+            shutdown_grace=Duration.from_nanoseconds(ticks),
+            interceptors=self.server_interceptors,
+        )
 
     @classmethod
     def from_system_config(
@@ -275,7 +327,7 @@ class RuntimeConfig:
             import tomllib
         except ImportError:
             try:
-                import tomli as tomllib
+                import tomli as tomllib  # ty: ignore[import-not-found]
             except ImportError as error:
                 return Result(
                     error=failure(
@@ -399,6 +451,52 @@ class RuntimeConfig:
                     "rpc_timeout_seconds must be finite and positive",
                 )
             )
+        if (
+            isinstance(self.shutdown_grace_seconds, bool)
+            or not isinstance(self.shutdown_grace_seconds, (int, float))
+            or self.shutdown_grace_seconds < 0
+            or (
+                isinstance(self.shutdown_grace_seconds, float)
+                and not math.isfinite(self.shutdown_grace_seconds)
+            )
+        ):
+            return Result(
+                error=failure(
+                    RuntimeFailure.INVALID_CONFIG,
+                    "shutdown_grace_seconds must be finite and non-negative",
+                )
+            )
+        if (
+            isinstance(self.target_refresh_interval_seconds, bool)
+            or not isinstance(self.target_refresh_interval_seconds, (int, float))
+            or self.target_refresh_interval_seconds <= 0
+            or (
+                isinstance(self.target_refresh_interval_seconds, float)
+                and not math.isfinite(self.target_refresh_interval_seconds)
+            )
+        ):
+            return Result(
+                error=failure(
+                    RuntimeFailure.INVALID_CONFIG,
+                    "target_refresh_interval_seconds must be finite and positive",
+                )
+            )
+        if self.session_options is not None and not isinstance(
+            self.session_options, SessionOptions
+        ):
+            return Result(
+                error=failure(
+                    RuntimeFailure.INVALID_CONFIG,
+                    "session_options must be SessionOptions or None",
+                )
+            )
+        if self.server_options is not None and not isinstance(self.server_options, ServerOptions):
+            return Result(
+                error=failure(
+                    RuntimeFailure.INVALID_CONFIG,
+                    "server_options must be ServerOptions or None",
+                )
+            )
         return Result()
 
 
@@ -429,13 +527,13 @@ def resolution_error(error: Any, operation: str, key: ServiceKey) -> Failure[Run
 
     reason = getattr(error, "reason", None)
     code = int(getattr(error, "code", 0) or 0)
-    if reason is TransportError.NOT_FOUND or reason == ResolveError.invalid_request:
+    if reason == ResolveError.invalid_request:
         mapped = RuntimeFailure.NOT_FOUND
     elif reason == ResolveError.unavailable or reason in (
-        TransportError.CANCELLED,
-        TransportError.DEADLINE_EXCEEDED,
-        TransportError.RESOURCE_EXHAUSTED,
-        TransportError.UNAVAILABLE,
+        TransportError.CANCELED,
+        TransportError.TIMEOUT,
+        TransportError.OVERLOADED,
+        TransportError.DISCONNECTED,
     ):
         mapped = RuntimeFailure.UNAVAILABLE
     else:

@@ -2,38 +2,95 @@
 
 from __future__ import annotations
 
-import ast
 import asyncio
 import inspect
 import socket
-from typing import Any, TYPE_CHECKING, get_origin
+from typing import TYPE_CHECKING, Any
 
-from rosa import EventStream, Failure, Result, StateView, TransportError
+from rosa import (
+    CallError,
+    ErrorInfo,
+    EventSink,
+    EventStream,
+    StateSink,
+    StateView,
+)
+from rosa.remote import CallKind, ResolvedTarget, RouteScope, Session, TransportError
 from rosa.runtime.bindings import (
     BroadcastAllEqual,
     BroadcastAllSuccess,
     ServiceBinding,
     ServiceSelector,
 )
+from rosa.runtime.resolver import RegistryTargetResolver
+from rosa.runtime.result import Failure, Result
 from rosa.runtime.runtime_common import (
     RuntimeFailure,
     binding_failure,
     call_external,
     failure,
-    resolution_failure,
-    registry_value,
     registry_resolution_failure,
+    resolution_failure,
     same_descriptor,
 )
+from rosa.runtime.runtime_transports import _is_real_grpc_module
 from rosa.service.service_types import (
     EndpointKind,
     EndpointScope,
-    ServiceDescriptor,
     ServiceKey,
 )
 
 if TYPE_CHECKING:
     from rosa.context.context import Context
+
+
+def _runtime_call_error(err: Failure[Any]) -> CallError:
+    return CallError(ErrorInfo(err.reason, err.code, err.message))
+
+
+def _camel_to_snake(name: str) -> str:
+    chars: list[str] = []
+    for index, char in enumerate(name):
+        if char.isupper() and index > 0:
+            chars.append("_")
+        chars.append(char.lower())
+    return "".join(chars)
+
+
+def _observation_kind(
+    binding: ServiceBinding[Any],
+    name: str,
+) -> tuple[str | None, bool]:
+    """Identify StateView/EventStream members using ServiceMetadata first."""
+    interface = binding.interface
+    attr = getattr(interface, name, None)
+    is_property = isinstance(attr, property)
+    if binding.remote_binding is not None:
+        for method in binding.remote_binding.metadata.methods:
+            if _camel_to_snake(method.name) == name:
+                if method.call_kind is CallKind.STATE_VIEW:
+                    return ("state", is_property)
+                if method.call_kind is CallKind.EVENT_STREAM:
+                    return ("event", is_property)
+                return (None, False)
+    if is_property:
+        ret = getattr(attr.fget, "__annotations__", {}).get("return", "")
+        if isinstance(ret, str):
+            stripped = ret.strip()
+            if stripped.startswith("StateView["):
+                return ("state", True)
+            if stripped.startswith("EventStream["):
+                return ("event", True)
+        return (None, False)
+    if callable(attr) and not inspect.iscoroutinefunction(attr):
+        ret = getattr(attr, "__annotations__", {}).get("return", "")
+        if isinstance(ret, str):
+            stripped = ret.strip()
+            if stripped.startswith("StateView["):
+                return ("state", False)
+            if stripped.startswith("EventStream["):
+                return ("event", False)
+    return (None, False)
 
 
 class LazyServiceProxy:
@@ -54,48 +111,25 @@ class LazyServiceProxy:
         if name.startswith("_"):
             raise AttributeError(name)
 
-        observation_type = self._observation_type(name)
-        if observation_type is not None:
+        obs_kind, is_property = _observation_kind(self._binding, name)
+        if obs_kind == "state":
+            if is_property:
+                return self._observe_state(name, (), {}, is_property=True)
 
-            def observe(*args: Any, **kwargs: Any) -> Any:
-                async def source() -> Any:
-                    resolved = await self._context.resolve_proxies(self._binding, self._selector)
-                    if resolved.error is not None:
-                        raise RuntimeError(
-                            f"service resolution failed for {name!r}: {resolved.error}"
-                        )
-                    proxies = resolved.value
-                    if proxies is None:
-                        raise RuntimeError(
-                            f"service resolution returned no provider list for {name!r}"
-                        )
-                    if len(proxies) != 1:
-                        raise RuntimeError(
-                            f"observation method {name!r} requires exactly one provider"
-                        )
-                    if name in self._binding.method_policies:
-                        raise RuntimeError(
-                            f"observation method {name!r} cannot use a broadcast policy"
-                        )
-                    observed = await call_external(
-                        f"service observation {name!r}",
-                        lambda: getattr(proxies[0], name)(*args, **kwargs),
-                    )
-                    if observed.error is not None:
-                        raise RuntimeError(str(observed.error))
-                    view = observed.value
-                    if not isinstance(view, observation_type):
-                        raise TypeError(
-                            f"service method {name!r} did not return {observation_type.__name__}"
-                        )
-                    async with view.subscribe() as subscription:
-                        async for frame in subscription:
-                            yield frame
+            def open_state(*args: Any, **kwargs: Any) -> StateView[Any, Any]:
+                return self._observe_state(name, args, kwargs)
 
-                return observation_type(source, remote=True)
+            open_state.__name__ = name
+            return open_state
+        if obs_kind == "event":
+            if is_property:
+                return self._observe_events(name, (), {}, is_property=True)
 
-            observe.__name__ = name
-            return observe
+            def open_events(*args: Any, **kwargs: Any) -> EventStream[Any, Any]:
+                return self._observe_events(name, args, kwargs)
+
+            open_events.__name__ = name
+            return open_events
 
         async def invoke(*args: Any, **kwargs: Any) -> Any:
             return await self.invoke(name, args, kwargs)
@@ -103,62 +137,128 @@ class LazyServiceProxy:
         invoke.__name__ = name
         return invoke
 
-    def _observation_type(self, name: str) -> type[Any] | None:
-        """Return the synchronous stream handle type declared by the interface."""
-        method = getattr(self._binding.interface, name, None)
-        if not callable(method) or inspect.iscoroutinefunction(method):
-            return None
-        try:
-            annotation = inspect.signature(method).return_annotation
-        except (TypeError, ValueError):
-            return None
-
-        # Generated interfaces can refer to result types imported only under
-        # TYPE_CHECKING. Resolving the entire annotation then raises NameError,
-        # even though its outer type (the stream handle) is available.
-        if isinstance(annotation, str):
+    def _observe_state(
+        self,
+        name: str,
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+        *,
+        is_property: bool = False,
+    ) -> StateView[Any, Any]:
+        async def activate(sink: StateSink[Any, Any]) -> None:
+            resolved = await self._context.resolve_proxies(self._binding, self._selector)
+            if resolved.error is not None:
+                sink.invalidate(
+                    ErrorInfo(
+                        TransportError.DISCONNECTED,
+                        resolved.error.code,
+                        resolved.error.message,
+                    )
+                )
+                sink.complete()
+                return
+            proxies = resolved.value or []
+            if len(proxies) != 1:
+                message = (
+                    "no matching provider"
+                    if not proxies
+                    else "a single-target method matched multiple providers"
+                )
+                sink.invalidate(ErrorInfo(TransportError.DISPATCH_FAILURE, 0, message))
+                sink.complete()
+                return
             try:
-                expression = ast.parse(annotation, mode="eval").body
-            except SyntaxError:
-                return None
-            if isinstance(expression, ast.Subscript):
-                expression = expression.value
-            while isinstance(expression, ast.Attribute):
-                expression = expression.value
-            if not isinstance(expression, ast.Name):
-                return None
-            if expression.id == StateView.__name__:
-                return StateView
-            if expression.id == EventStream.__name__:
-                return EventStream
-            return None
+                member = getattr(proxies[0], name)
+                view = member if is_property else member(*args, **kwargs)
+                if inspect.isawaitable(view):
+                    view = await view
+            except CallError as error:
+                sink.invalidate(error.failure)
+                sink.complete()
+                return
+            except Exception as error:
+                sink.invalidate(
+                    ErrorInfo(
+                        TransportError.UNKNOWN, 0, f"service method {name!r} failed: {error!r}"
+                    )
+                )
+                sink.complete()
+                return
+            async with view.subscribe() as subscription:
+                async for snapshot in subscription:
+                    sink.publish(snapshot)
+            sink.complete()
 
-        origin = get_origin(annotation) or annotation
-        if origin in (StateView, EventStream):
-            return origin
-        return None
+        return StateView.from_source(activate)
+
+    def _observe_events(
+        self,
+        name: str,
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+        *,
+        is_property: bool = False,
+    ) -> EventStream[Any, Any]:
+        async def activate(sink: EventSink[Any, Any]) -> None:
+            resolved = await self._context.resolve_proxies(self._binding, self._selector)
+            if resolved.error is not None:
+                sink.emit_fault(
+                    ErrorInfo(
+                        TransportError.DISCONNECTED,
+                        resolved.error.code,
+                        resolved.error.message,
+                    )
+                )
+                sink.complete()
+                return
+            proxies = resolved.value or []
+            if len(proxies) != 1:
+                message = (
+                    "no matching provider"
+                    if not proxies
+                    else "a single-target method matched multiple providers"
+                )
+                sink.emit_fault(ErrorInfo(TransportError.DISPATCH_FAILURE, 0, message))
+                sink.complete()
+                return
+            try:
+                member = getattr(proxies[0], name)
+                stream = member if is_property else member(*args, **kwargs)
+                if inspect.isawaitable(stream):
+                    stream = await stream
+            except CallError as error:
+                sink.emit_fault(error.failure)
+                sink.complete()
+                return
+            except Exception as error:
+                sink.emit_fault(
+                    ErrorInfo(
+                        TransportError.UNKNOWN, 0, f"service method {name!r} failed: {error!r}"
+                    )
+                )
+                sink.complete()
+                return
+            async with stream.subscribe() as subscription:
+                async for frame in subscription:
+                    sink.emit_frame(frame)
+            sink.complete()
+
+        return EventStream.from_source(activate)
 
     async def invoke(self, name: str, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
         """Invoke the named service method according to its binding policy."""
         resolved = await self._context.resolve_proxies(self._binding, self._selector)
         if resolved.error is not None:
-            return Result(error=resolved.error)
+            raise _runtime_call_error(resolved.error)
         proxies = resolved.value
-        if proxies is None:
-            return Result(
-                error=failure(
-                    RuntimeFailure.INTERNAL,
-                    "service resolution returned no provider list",
-                )
-            )
         if not proxies:
-            return Result(
-                error=resolution_failure(RuntimeFailure.NOT_FOUND, "no matching provider")
+            raise _runtime_call_error(
+                resolution_failure(RuntimeFailure.NOT_FOUND, "no matching provider")
             )
         policy = self._binding.method_policies.get(name)
         if policy is None and len(proxies) > 1:
-            return Result(
-                error=resolution_failure(
+            raise _runtime_call_error(
+                resolution_failure(
                     RuntimeFailure.MULTIPLE_CANDIDATES,
                     "a single-target method matched multiple providers",
                 )
@@ -170,11 +270,8 @@ class LazyServiceProxy:
         elif isinstance(policy, BroadcastAllEqual):
             compare = policy.compare
         else:
-            return Result(
-                error=failure(
-                    RuntimeFailure.INVALID_ARGUMENT,
-                    "unsupported broadcast policy",
-                )
+            raise _runtime_call_error(
+                failure(RuntimeFailure.INVALID_ARGUMENT, "unsupported broadcast policy")
             )
         for proxy in proxies:
             method_result = await call_external(
@@ -182,24 +279,26 @@ class LazyServiceProxy:
                 lambda proxy=proxy: getattr(proxy, name),
             )
             if method_result.error is not None:
-                return Result(error=method_result.error)
+                raise _runtime_call_error(method_result.error)
             if not inspect.iscoroutinefunction(method_result.value):
-                return Result(
-                    error=failure(
+                raise _runtime_call_error(
+                    failure(
                         RuntimeFailure.INVALID_ARGUMENT,
                         f"broadcast method {name!r} must be an async unary RPC",
                     )
                 )
-        completed = await asyncio.gather(
-            *(
-                self._context.invoke_method(proxy, name, args, kwargs, require_async=True)
-                for proxy in proxies
-            )
-        )
-        if isinstance(policy, BroadcastAllSuccess):
-            return self._context.broadcast_all_success(completed)
-        assert compare is not None
-        return self._context.broadcast_all_equal(completed, compare)
+
+        async def call_one(proxy: Any) -> tuple[bool, Any]:
+            try:
+                value = await self._context.invoke_method(
+                    proxy, name, args, kwargs, require_async=True
+                )
+            except CallError as error:
+                return (False, error)
+            return (True, value)
+
+        outcomes = await asyncio.gather(*(call_one(proxy) for proxy in proxies))
+        return self._context.aggregate_broadcast(list(outcomes), compare)
 
 
 class ServiceDiscoveryMixin:
@@ -230,6 +329,15 @@ class ServiceDiscoveryMixin:
         validation = selected.validate()
         if validation.error is not None:
             return Result(error=binding_failure(validation.error))
+        if (
+            binding.channel is EndpointKind.grpc
+            and binding.remote_binding is not None
+            and binding.remote_binding.create_routed_client is not None
+            and not binding.method_policies
+            and _is_real_grpc_module(self._runtime._grpc)
+        ):
+            resolver = RegistryTargetResolver(self, binding, selected)
+            return Result(value=binding.remote_binding.create_routed_client(resolver, RouteScope()))
         return Result(value=LazyServiceProxy(self, binding, selected))
 
     async def discover_system_entity(
@@ -288,12 +396,12 @@ class ServiceDiscoveryMixin:
             created = created.value
         return Result(value=created)
 
-    async def resolve_proxies(
+    async def _resolve_compatible_descriptors(
         self: Context,
         binding: ServiceBinding[Any],
         selector: ServiceSelector,
-    ) -> Result[list[Any], RuntimeFailure]:
-        """Resolve matching service descriptors and create their proxies."""
+    ) -> Result[list[tuple[str, Any]], RuntimeFailure]:
+        """Resolve and validate matching Registry descriptors for one binding."""
         opened = self._runtime.ensure_open()
         if opened.error is not None:
             return Result(error=opened.error)
@@ -305,7 +413,6 @@ class ServiceDiscoveryMixin:
                     "ROSA Runtime has no Registry client",
                 )
             )
-        resolver = clients.resolver_client.proxy
         query_instances = selector.instances
         if binding.key.instance:
             query_instances = (
@@ -317,35 +424,30 @@ class ServiceDiscoveryMixin:
             ServiceKey(ns=binding.key.ns, name=binding.key.name, instance=instance)
             for instance in (query_instances if query_instances is not None else ("",))
         )
-        resolved_records: list[tuple[ServiceKey, Any]] = []
-        calls = await asyncio.gather(
-            *(
-                call_external(
-                    "ResolveServices",
-                    lambda query=query, resolver=resolver: resolver.resolve_services(query),
+
+        async def resolve_one(query: ServiceKey) -> Result[list[Any], RuntimeFailure]:
+            try:
+                descriptors = await clients.resolver_client.resolve_services(query)
+            except asyncio.CancelledError:
+                raise
+            except CallError as error:
+                return Result(error=registry_resolution_failure(error, "ResolveServices", query))
+            except Exception as error:
+                return Result(
+                    error=failure(RuntimeFailure.INTERNAL, f"ResolveServices failed: {error!r}")
                 )
-                for query in queries
-            )
-        )
+            if descriptors is None:
+                return Result(
+                    error=failure(RuntimeFailure.INTERNAL, "ResolveServices returned no result")
+                )
+            return Result(value=list(descriptors))
+
+        resolved_records: list[tuple[ServiceKey, Any]] = []
+        calls = await asyncio.gather(*(resolve_one(query) for query in queries))
         for query, call_result in zip(queries, calls):
             if call_result.error is not None:
                 return Result(error=call_result.error)
-            result = call_result.value
-            if result is None:
-                return Result(
-                    error=failure(
-                        RuntimeFailure.INTERNAL,
-                        "ResolveServices returned no response",
-                    )
-                )
-            unwrapped = registry_value(result, "ResolveServices")
-            if unwrapped.error is not None:
-                if unwrapped.error.reason is RuntimeFailure.TRANSPORT:
-                    return Result(
-                        error=registry_resolution_failure(result.error, "ResolveServices", query)
-                    )
-                return Result(error=unwrapped.error)
-            resolved_records.extend((query, descriptor) for descriptor in (unwrapped.value or ()))
+            resolved_records.extend((query, descriptor) for descriptor in (call_result.value or ()))
 
         observed: dict[str, list[Any]] = {}
         for query, descriptor in resolved_records:
@@ -411,6 +513,77 @@ class ServiceDiscoveryMixin:
                     f"no provider matches {binding.key!r} and its selector",
                 )
             )
+        return Result(value=compatible)
+
+    async def resolve_remote_targets(
+        self: Context,
+        binding: ServiceBinding[Any],
+        selector: ServiceSelector,
+    ) -> Result[list[ResolvedTarget], RuntimeFailure]:
+        """Resolve matching gRPC providers into ``rosa.remote.ResolvedTarget`` entries."""
+        compatible_result = await self._resolve_compatible_descriptors(binding, selector)
+        if compatible_result.error is not None:
+            return Result(error=compatible_result.error)
+        targets: list[ResolvedTarget] = []
+        for instance, descriptor in compatible_result.value or ():
+            endpoints = [
+                endpoint
+                for endpoint in descriptor.endpoints
+                if endpoint.kind is EndpointKind.grpc
+                and endpoint.grpc is not None
+                and (
+                    binding.protocol_fqn is None
+                    or endpoint.grpc.service_fqn == binding.protocol_fqn
+                )
+                and endpoint.grpc.host
+                and 1 <= endpoint.grpc.port <= 65535
+            ]
+            if not endpoints:
+                transport = (
+                    f"gRPC endpoint for {binding.protocol_fqn}"
+                    if binding.protocol_fqn is not None
+                    else "gRPC endpoint"
+                )
+                return Result(
+                    error=resolution_failure(
+                        RuntimeFailure.INVALID_ENDPOINT,
+                        f"provider {instance!r} has no {transport}",
+                    )
+                )
+            endpoint = min(endpoints, key=lambda item: (int(item.scope), item.id))
+            locator = endpoint.grpc
+            if locator is None:
+                return Result(
+                    error=resolution_failure(
+                        RuntimeFailure.INVALID_ENDPOINT,
+                        f"provider {instance!r} has no gRPC locator",
+                    )
+                )
+            target = f"{locator.host}:{locator.port}"
+            session_result = self._runtime.grpc_session(target)
+            if session_result.error is not None:
+                return Result(error=session_result.error)
+            session = session_result.value
+            if not isinstance(session, Session):
+                return Result(
+                    error=failure(
+                        RuntimeFailure.INTERNAL,
+                        "routed gRPC resolution requires a rosa.remote.Session",
+                    )
+                )
+            targets.append(ResolvedTarget(target_id=instance, session=session))
+        return Result(value=targets)
+
+    async def resolve_proxies(
+        self: Context,
+        binding: ServiceBinding[Any],
+        selector: ServiceSelector,
+    ) -> Result[list[Any], RuntimeFailure]:
+        """Resolve matching service descriptors and create their proxies."""
+        compatible_result = await self._resolve_compatible_descriptors(binding, selector)
+        if compatible_result.error is not None:
+            return Result(error=compatible_result.error)
+        compatible = compatible_result.value or []
         proxies: list[Any] = []
         for instance, descriptor in compatible:
             if binding.channel is EndpointKind.grpc:
@@ -491,11 +664,11 @@ class ServiceDiscoveryMixin:
                             f"{locator.domain!r}, current host is {socket.gethostname()!r}",
                         )
                     )
-                locator_validator = binding.locator_validator
-                if locator_validator is not None:
+                validator = binding.locator_validator
+                if validator is not None:
                     validation_result = await call_external(
                         "iceoryx2 locator validator",
-                        lambda: locator_validator(locator),
+                        lambda: validator(locator),
                     )
                     if validation_result.error is not None:
                         return Result(
@@ -507,8 +680,8 @@ class ServiceDiscoveryMixin:
                     validated = validation_result.value
                     if validated is None:
                         return Result(
-                            error=failure(
-                                RuntimeFailure.INTERNAL,
+                            error=resolution_failure(
+                                RuntimeFailure.INVALID_ENDPOINT,
                                 "locator validator returned no result",
                             )
                         )
@@ -537,83 +710,85 @@ class ServiceDiscoveryMixin:
         *,
         require_async: bool = False,
     ) -> Any:
-        """Invoke one proxy method and convert boundary errors to Results."""
+        """Invoke one proxy method, propagating CallError and wrapping unexpected errors."""
         method_result = await call_external(
             f"service method lookup {name!r}", lambda: getattr(proxy, name)
         )
         if method_result.error is not None:
-            return Result(error=method_result.error)
+            raise _runtime_call_error(method_result.error)
         method = method_result.value
         if not callable(method):
-            return Result(
-                error=failure(
-                    RuntimeFailure.INVALID_ARGUMENT,
-                    f"service method {name!r} is not callable",
-                )
+            raise _runtime_call_error(
+                failure(RuntimeFailure.INVALID_ARGUMENT, f"{name!r} is not callable")
             )
         if require_async and not inspect.iscoroutinefunction(method):
-            return Result(
-                error=failure(
+            raise _runtime_call_error(
+                failure(
                     RuntimeFailure.INVALID_ARGUMENT,
                     f"broadcast method {name!r} must be an async unary RPC",
                 )
             )
-        called = await call_external(f"service method {name!r}", lambda: method(*args, **kwargs))
-        if called.error is not None:
-            return Result(error=called.error)
-        return called.value
+        try:
+            value = method(*args, **kwargs)
+            if inspect.isawaitable(value):
+                value = await value
+        except asyncio.CancelledError:
+            raise
+        except CallError:
+            raise
+        except Exception as error:
+            raise CallError(
+                ErrorInfo(
+                    RuntimeFailure.INTERNAL,
+                    int(RuntimeFailure.INTERNAL),
+                    f"service method {name!r} failed: {error!r}",
+                )
+            ) from None
+        return value
 
     @staticmethod
-    def broadcast_all_success(results: list[Any]) -> Any:
-        """Aggregate broadcast results using all-success semantics."""
-        return ServiceDiscoveryMixin.aggregate_broadcast(results, None)
-
-    @staticmethod
-    def broadcast_all_equal(results: list[Any], compare: Any) -> Any:
-        """Aggregate broadcast results and require equal values."""
-        return ServiceDiscoveryMixin.aggregate_broadcast(results, compare)
-
-    @staticmethod
-    def aggregate_broadcast(results: list[Any], compare: Any | None) -> Any:
-        """Validate and combine the results from broadcast method calls."""
-        if not results or any(not isinstance(result, Result) for result in results):
-            return Result(
-                error=failure(
+    def aggregate_broadcast(outcomes: list[tuple[bool, Any]], compare: Any | None) -> Any:
+        """Validate and combine outcomes from broadcast method calls."""
+        if not outcomes:
+            raise CallError(
+                ErrorInfo(
                     RuntimeFailure.INVALID_ARGUMENT,
-                    "broadcast methods must return ROSA Result values",
+                    int(RuntimeFailure.INVALID_ARGUMENT),
+                    "broadcast returned no outcomes",
                 )
             )
-        successes = [result for result in results if result.error is None]
-        if compare is None and any(result.value is not None for result in successes):
-            return Result(
-                error=failure(
+        successes = [value for ok, value in outcomes if ok]
+        errors = [error for ok, error in outcomes if not ok]
+        if compare is None and any(value is not None for value in successes):
+            raise CallError(
+                ErrorInfo(
                     RuntimeFailure.INVALID_ARGUMENT,
-                    "BroadcastAllSuccess requires a void Result method",
+                    int(RuntimeFailure.INVALID_ARGUMENT),
+                    "BroadcastAllSuccess requires a void method",
                 )
             )
-        first_error = next((result.error for result in results if result.error is not None), None)
-        if first_error is not None:
+        if errors:
             if not successes:
-                return type(results[0])(error=first_error)
-            return type(results[0])(
-                error=Failure(
-                    TransportError.FAILED_PRECONDITION,
+                raise errors[0]
+            raise CallError(
+                ErrorInfo(
+                    TransportError.DISPATCH_FAILURE,
                     1005,
-                    f"at least one broadcast target failed: {first_error.message}",
+                    f"at least one broadcast target failed: {errors[0].message}",
                 )
             )
         if compare is None:
-            return type(results[0])(value=None)
-        first_value = successes[0].value
-        if any(not bool(compare(first_value, result.value)) for result in successes[1:]):
-            return type(results[0])(
-                error=Failure(
-                    TransportError.ABORTED,
+            return None
+        first_value = successes[0]
+        if any(not bool(compare(first_value, value)) for value in successes[1:]):
+            raise CallError(
+                ErrorInfo(
+                    TransportError.DISPATCH_FAILURE,
                     1004,
                     "broadcast targets returned different values",
                 )
             )
-        return type(results[0])(value=first_value)
+        return first_value
 
     @staticmethod
     def matches_attributes(attributes: dict[str, str], selector: ServiceSelector) -> bool:

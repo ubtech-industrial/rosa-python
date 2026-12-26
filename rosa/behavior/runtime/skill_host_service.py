@@ -3,33 +3,61 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
 import inspect
 import json
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable
+from typing import Any
 
-from rosa import Failure, Issue, Result, Snapshot, StateView, TransportError
-from rosa.behavior.internal.skill_execution_gateway import SkillExecutionGateway
-from rosa.behavior.internal.skill_host import (
-    ControlSkillExecutionError,
-    RestoreSkillExecutionError,
+from rosa import (
+    CallError,
+    ErrorInfo,
+    Faulted,
+    Stale,
+    StateSink,
+    StateView,
+)
+from rosa.behavior._internal.skill_host_gateway import (
+    HostedChildExecutionKey,
+    HostedExecutionKey,
+    SkillHostCommand,
+    SkillHostCommandKind,
+    SkillHostGateway,
     SkillHostSessionError,
-    StartSkillExecutionError,
 )
 from rosa.behavior.runtime.skill_package import SkillDefinition, SkillPackage
-from rosa.behavior.skill_context import (
-    ChildSkillObservationError,
-    SkillContext,
-    SkillReportingError,
+from rosa.behavior.skill_context import SkillContext, SkillReportingError
+from rosa.behavior.skill_lifecycle import (
+    SkillEStopOutcome,
+    SkillExecutionError,
+    SkillExecutionState,
+    SkillExecutionStatus,
+    SkillPauseBoundary,
+    SkillResumeReadiness,
+    SkillStopMode,
+    SkillStopOutcome,
 )
-from rosa.behavior.skill_lifecycle import EStopAction, SkillState
-from rosa.behavior.skill_types import JsonDocument, SkillExecution
+from rosa.behavior.skill_types import JsonDocument, SkillExecution, SkillRef
+from rosa.remote import TransportError
 from rosa.runtime.core import RuntimeFailure
+from rosa.runtime.result import Failure, Result
 
 LOGGER = logging.getLogger(__name__)
-_TERMINAL_STATES = {SkillState.succeeded, SkillState.failed, SkillState.stopped}
+_TERMINAL_STATES = {
+    SkillExecutionState.succeeded,
+    SkillExecutionState.failed,
+    SkillExecutionState.stopped,
+}
+_NON_TERMINAL_STATES = (
+    SkillExecutionState.starting,
+    SkillExecutionState.restoring,
+    SkillExecutionState.running,
+    SkillExecutionState.pausing,
+    SkillExecutionState.paused,
+    SkillExecutionState.resuming,
+    SkillExecutionState.stopping,
+)
 
 
 @dataclass
@@ -40,23 +68,30 @@ class _ExecutionRecord:
     definition: SkillDefinition
     context: PythonSkillContext
     instance: Any | None = None
-    state: SkillState = SkillState.pending
+    state: SkillExecutionState = SkillExecutionState.starting
+    pause_boundary: SkillPauseBoundary | None = None
+    stop_mode: SkillStopMode | None = None
     task: asyncio.Task[None] | None = None
     lock: asyncio.Lock | None = None
     terminal_claimed: bool = False
-    claimed_from_state: SkillState = SkillState.pending
+    terminal_inflight: asyncio.Event | None = None
+    claimed_from_state: SkillExecutionState = SkillExecutionState.starting
     control_claimed: bool = False
-    e_stop_state: SkillState | None = None
-    terminal_state: SkillState | None = None
+    pause_epoch: int = 0
+    pause_report_count: int = 0
+    pause_report_inflight: asyncio.Event | None = None
+    e_stop_state: SkillExecutionState | None = None
+    terminal_state: SkillExecutionState | None = None
     cleanup_requested: bool = False
     cleanup_completed: bool = False
     cleanup_error: str | None = None
     cleanup_task: asyncio.Task[None] | None = None
 
 
-def _failed(reason: Any, message: str) -> Result[Any, Any]:
-    """Build a generated ROSA Failure value for a SkillHost response."""
-    return Result(error=Failure(reason=reason, code=int(reason), message=message))
+def _call_error(reason: Any, message: str) -> CallError:
+    """Build a declared CallError for a SkillHost or SkillContext response."""
+    code = int(reason) if isinstance(reason, int) else int(getattr(reason, "value", 0) or 0)
+    return CallError(ErrorInfo(reason=reason, code=code, message=message))
 
 
 class PythonSkillContext(SkillContext):
@@ -66,7 +101,7 @@ class PythonSkillContext(SkillContext):
         self,
         execution: SkillExecution,
         session_id: str,
-        gateway: SkillExecutionGateway,
+        gateway: SkillHostGateway,
         owner: SkillHostService,
         service_resolver: Callable[[type[Any]], Awaitable[Any]] | None,
         entity_resolver: Callable[[type[Any], str], Awaitable[Any]] | None,
@@ -78,64 +113,89 @@ class PythonSkillContext(SkillContext):
         self._service_resolver = service_resolver
         self._entity_resolver = entity_resolver
 
+    def _execution_key(self) -> HostedExecutionKey:
+        return HostedExecutionKey(
+            session_id=self._session_id,
+            execution_id=self._execution.execution_id,
+        )
+
+    def _child_key(self, child_execution_id: str) -> HostedChildExecutionKey:
+        return HostedChildExecutionKey(
+            session_id=self._session_id,
+            parent_execution_id=self._execution.execution_id,
+            child_execution_id=child_execution_id,
+        )
+
     def observe_child_status(
         self, child_execution_id: str
-    ) -> StateView[Any, ChildSkillObservationError | TransportError]:
-        """Observes one direct child through the current gateway RPC."""
+    ) -> StateView[SkillExecutionStatus, SkillExecutionError | TransportError]:
+        """Observe one direct child through the SkillHostGateway."""
 
-        async def snapshots() -> AsyncIterator[Snapshot[Any, Any]]:
-            handle = self._gateway.observe_child_status(
-                self._session_id, self._execution.id, child_execution_id
-            )
-            if inspect.isawaitable(handle):
-                handle = await handle
-            if isinstance(handle, Result):
-                if handle.error is not None:
-                    yield Snapshot(
-                        "unavailable",
-                        issue=Issue(
-                            TransportError.UNAVAILABLE,
-                            int(handle.error.code or 0),
-                            handle.error.message,
-                        ),
-                    )
-                    return
-                handle = handle.value
+        async def activate(
+            sink: StateSink[SkillExecutionStatus, SkillExecutionError | TransportError],
+        ) -> None:
+            try:
+                handle: Any = self._gateway.observe_child_status(
+                    self._child_key(child_execution_id)
+                )
+                if inspect.isawaitable(handle):
+                    handle = await handle
+            except CallError as error:
+                reason: SkillExecutionError | TransportError = (
+                    error.reason
+                    if isinstance(error.reason, (SkillExecutionError, TransportError))
+                    else TransportError.DISCONNECTED
+                )
+                sink.invalidate(ErrorInfo(reason, error.code, error.message))
+                sink.complete()
+                return
             if handle is None:
+                sink.complete()
                 return
             async with handle.subscribe() as subscription:
                 async for frame in subscription:
-                    if frame.issue is not None and isinstance(
-                        frame.issue.reason, SkillHostSessionError
+                    if isinstance(frame, Faulted) and isinstance(
+                        frame.fault.reason, SkillHostSessionError
                     ):
-                        yield Snapshot(
-                            frame.kind,
-                            value=frame.value,
-                            issue=Issue(
-                                TransportError.UNAVAILABLE,
-                                frame.issue.code,
-                                frame.issue.message,
-                            ),
+                        sink.invalidate(
+                            ErrorInfo(
+                                TransportError.DISCONNECTED,
+                                frame.fault.code,
+                                frame.fault.message,
+                            )
                         )
                         continue
-                    yield frame
+                    if isinstance(frame, Stale) and isinstance(
+                        frame.fault.reason, SkillHostSessionError
+                    ):
+                        sink.publish(
+                            Stale(
+                                frame.last_value,
+                                ErrorInfo(
+                                    TransportError.DISCONNECTED,
+                                    frame.fault.code,
+                                    frame.fault.message,
+                                ),
+                            )
+                        )
+                        continue
+                    sink.publish(frame)
+            sink.complete()
 
-        return StateView(snapshots, remote=True)
+        return StateView.from_source(activate)
 
     @property
     def execution(self) -> SkillExecution:
-        """Returns the immutable execution request received from Behavior."""
+        """Return the immutable execution request received from Behavior."""
         return self._execution
 
-    async def report_progress(self, progress: JsonDocument) -> Result[None, Any]:
-        """Report progress through the C++ Behavior SkillExecutionGateway."""
-        inactive = self._owner._inactive_error(self._execution.id)
-        if inactive is not None:
-            return inactive
-        return await self._gateway.report_progress(self._session_id, self._execution.id, progress)
+    async def report_progress(self, progress: JsonDocument) -> None:
+        """Report progress through the C++ Behavior SkillHostGateway."""
+        self._owner._ensure_reporting_state(self._execution.execution_id, "report_progress")
+        await self._gateway.report_progress(self._execution_key(), progress)
 
     async def get_system_service(self, interface: type[Any]) -> Result[Any, RuntimeFailure]:
-        """Discovers a typed C++ or Python service through the ROSA Resolver."""
+        """Discover a typed C++ or Python service through the ROSA Resolver."""
         if self._service_resolver is None:
             return Result(
                 error=Failure(
@@ -160,135 +220,132 @@ class PythonSkillContext(SkillContext):
             )
         return await self._entity_resolver(entity, entity_id)
 
-    async def report_paused(self) -> Result[None, Any]:
-        """Report pause completion and update this Host's local record."""
-        inactive = self._owner._inactive_error(self._execution.id)
-        if inactive is not None:
-            return inactive
-        result = await self._gateway.report_paused(self._session_id, self._execution.id)
-        if result.error is None:
-            await self._owner._set_state(self._execution.id, SkillState.paused)
-        return result
+    async def report_paused(self, readiness: SkillResumeReadiness) -> None:
+        """Report pause completion with resume readiness and update local state."""
+        record, epoch = await self._owner._begin_report_paused(self._execution.execution_id)
+        try:
+            await self._gateway.report_paused(self._execution_key(), readiness)
+            await self._owner._complete_report_paused(
+                self._execution.execution_id,
+                record,
+                epoch,
+            )
+        finally:
+            await self._owner._end_report_paused(record)
 
-    async def report_resume_intervention(self) -> Result[None, Any]:
-        """Report a resume intervention through Behavior."""
-        inactive = self._owner._inactive_error(self._execution.id)
-        if inactive is not None:
-            return inactive
-        return await self._gateway.report_resume_intervention(self._session_id, self._execution.id)
+    async def require_resume_intervention(self) -> None:
+        """Mark this execution as requiring operator intervention before resume."""
+        self._owner._ensure_reporting_state(
+            self._execution.execution_id,
+            "require_resume_intervention",
+        )
+        await self._gateway.require_resume_intervention(self._execution_key())
 
-    async def clear_resume_intervention(self) -> Result[None, Any]:
-        """Clear a resume intervention through Behavior."""
-        inactive = self._owner._inactive_error(self._execution.id)
-        if inactive is not None:
-            return inactive
-        return await self._gateway.clear_resume_intervention(self._session_id, self._execution.id)
+    async def clear_resume_intervention(self) -> None:
+        """Clear a resume intervention requirement through Behavior."""
+        self._owner._ensure_reporting_state(
+            self._execution.execution_id,
+            "clear_resume_intervention",
+        )
+        await self._gateway.clear_resume_intervention(self._execution_key())
 
-    async def report_checkpoint(self, checkpoint: JsonDocument) -> Result[None, Any]:
+    async def report_checkpoint(self, checkpoint: JsonDocument) -> None:
         """Report a checkpoint through the current Behavior gateway."""
-        inactive = self._owner._inactive_error(self._execution.id)
-        if inactive is not None:
-            return inactive
-        return await self._gateway.report_checkpoint(
-            self._session_id, self._execution.id, checkpoint
-        )
+        self._owner._ensure_reporting_state(self._execution.execution_id, "report_checkpoint")
+        await self._gateway.report_checkpoint(self._execution_key(), checkpoint)
 
-    async def report_succeeded(self, result: str | None) -> Result[None, Any]:
+    async def report_succeeded(self, result: JsonDocument | None) -> None:
         """Report successful completion through the C++ Behavior Gateway."""
-        claimed = await self._owner._claim_terminal(self._execution.id, wait_for_control=True)
-        if isinstance(claimed, Result):
-            return claimed
-        response = await self._gateway.report_succeeded(
-            self._session_id, self._execution.id, result
+        claimed = await self._owner._claim_terminal(
+            self._execution.execution_id,
+            report_kind="succeeded",
         )
-        if response.error is None:
+        try:
+            try:
+                await self._gateway.report_succeeded(self._execution_key(), result)
+            except BaseException:
+                await self._owner._release_terminal(claimed)
+                raise
             await self._owner._finish(
-                self._execution.id,
-                SkillState.succeeded,
+                self._execution.execution_id,
+                SkillExecutionState.succeeded,
                 wait_for_control=False,
             )
-        else:
-            await self._owner._release_terminal(claimed)
-        return response
+        finally:
+            if claimed.terminal_inflight is not None:
+                claimed.terminal_inflight.set()
 
-    async def report_failed(self, failure: JsonDocument) -> Result[None, Any]:
+    async def report_failed(self, failure: JsonDocument) -> None:
         """Report a Skill-declared failure through the C++ Behavior Gateway."""
         claimed = await self._owner._claim_terminal(
-            self._execution.id,
-            wait_for_control=True,
-            allow_failure_during_control=True,
+            self._execution.execution_id,
+            report_kind="failed",
         )
-        if isinstance(claimed, Result):
-            return claimed
-        response = await self._gateway.report_failed(self._session_id, self._execution.id, failure)
-        if response.error is None:
+        try:
+            try:
+                await self._gateway.report_failed(self._execution_key(), failure)
+            except BaseException:
+                await self._owner._release_terminal(claimed)
+                raise
             await self._owner._finish(
-                self._execution.id,
-                SkillState.failed,
+                self._execution.execution_id,
+                SkillExecutionState.failed,
                 wait_for_control=False,
             )
-        else:
-            await self._owner._release_terminal(claimed)
-        return response
+        finally:
+            if claimed.terminal_inflight is not None:
+                claimed.terminal_inflight.set()
 
-    async def report_stopped(self) -> Result[None, Any]:
+    async def report_stopped(self) -> None:
         """Report stop completion and release this execution's local resources."""
-        claimed = await self._owner._claim_terminal(self._execution.id, wait_for_control=False)
-        if isinstance(claimed, Result):
-            return claimed
-        response = await self._gateway.report_stopped(self._session_id, self._execution.id)
-        if response.error is None:
+        claimed = await self._owner._claim_terminal(
+            self._execution.execution_id,
+            report_kind="stopped",
+        )
+        try:
+            try:
+                await self._gateway.report_stopped(self._execution_key())
+            except BaseException:
+                await self._owner._release_terminal(claimed)
+                raise
             await self._owner._finish(
-                self._execution.id,
-                SkillState.stopped,
+                self._execution.execution_id,
+                SkillExecutionState.stopped,
                 wait_for_control=False,
             )
-        else:
-            await self._owner._release_terminal(claimed)
-        return response
+        finally:
+            if claimed.terminal_inflight is not None:
+                claimed.terminal_inflight.set()
 
-    async def start_child(self, skill_ref: Any, instruction: str | None) -> Any:
+    async def start_child(
+        self, skill_ref: SkillRef, instruction: JsonDocument | None
+    ) -> SkillExecution:
         """Request a direct child execution from the C++ scheduler."""
-        inactive = self._owner._inactive_error(self._execution.id)
-        if inactive is not None:
-            return inactive
+        self._owner._ensure_child_control_state(self._execution.execution_id, "start_child")
         return await self._gateway.start_child(
-            self._session_id,
-            self._execution.id,
+            self._execution_key(),
             skill_ref,
             instruction,
         )
 
-    async def pause_child(self, child_execution_id: str) -> Any:
+    async def pause_child(self, child_execution_id: str, boundary: SkillPauseBoundary) -> None:
         """Request a direct child to pause through the Behavior Gateway."""
-        inactive = self._owner._inactive_error(self._execution.id)
-        if inactive is not None:
-            return inactive
-        return await self._gateway.pause_child(
-            self._session_id, self._execution.id, child_execution_id
-        )
+        self._owner._ensure_child_control_state(self._execution.execution_id, "pause_child")
+        await self._gateway.pause_child(self._child_key(child_execution_id), boundary)
 
-    async def resume_child(self, child_execution_id: str) -> Any:
+    async def resume_child(self, child_execution_id: str) -> None:
         """Request a direct child to resume through the Behavior Gateway."""
-        inactive = self._owner._inactive_error(self._execution.id)
-        if inactive is not None:
-            return inactive
-        return await self._gateway.resume_child(
-            self._session_id, self._execution.id, child_execution_id
-        )
+        self._owner._ensure_child_control_state(self._execution.execution_id, "resume_child")
+        await self._gateway.resume_child(self._child_key(child_execution_id))
 
-    async def stop_child(self, child_execution_id: str) -> Any:
+    async def stop_child(self, child_execution_id: str, mode: SkillStopMode) -> SkillStopOutcome:
         """Request a direct child and its descendants to stop."""
-        inactive = self._owner._inactive_error(self._execution.id)
-        if inactive is not None:
-            return inactive
-        return await self._gateway.stop_child(
-            self._session_id, self._execution.id, child_execution_id
-        )
+        self._owner._ensure_child_control_state(self._execution.execution_id, "stop_child")
+        return await self._gateway.stop_child(self._child_key(child_execution_id), mode)
 
 
 class SkillHostService:
-    """Hosts a package of Python Skills for the existing C++ Behavior runtime.
+    """Hosts a package of Python Skills driven by SkillHostGateway commands.
 
     This class is a local Factory/execution adapter. Global execution state and
     scheduling remain in the C++ Behavior process.
@@ -297,7 +354,7 @@ class SkillHostService:
     def __init__(
         self,
         package: SkillPackage,
-        gateway: SkillExecutionGateway,
+        gateway: SkillHostGateway,
         *,
         session_id: str | None = None,
         service_resolver: Callable[[type[Any]], Awaitable[Any]] | None = None,
@@ -312,15 +369,17 @@ class SkillHostService:
         self._active: dict[str, int] = {}
         self._lock = asyncio.Lock()
         self._cleanup_tasks: set[asyncio.Task[None]] = set()
+        self._command_tasks: set[asyncio.Task[None]] = set()
+        self._execution_tails: dict[str, asyncio.Task[None]] = {}
         self._accepting = True
 
     @property
     def active_execution_count(self) -> int:
-        """Returns the number of currently owned local Skill instances."""
+        """Return the number of currently owned local Skill instances."""
         return len(self._records)
 
     def set_session(self, session_id: str) -> Result[None, RuntimeFailure]:
-        """Binds the Behavior SkillRegistry session before publishing this Host."""
+        """Bind the Behavior SkillHostGateway session before accepting commands."""
         if not session_id:
             return Result(
                 error=Failure(
@@ -341,323 +400,562 @@ class SkillHostService:
         return Result()
 
     def begin_drain(self) -> None:
-        """Rejects new Starts while allowing existing executions to finish."""
+        """Reject new Starts while allowing existing executions to finish."""
         self._accepting = False
 
-    async def start_execution(
-        self, session_id: str, execution: SkillExecution
-    ) -> Result[None, Any]:
-        """Create a new local instance and invoke its start hook once."""
-        session_error = self._validate_session(session_id)
-        if session_error is not None:
-            return session_error
-        if not self._accepting:
-            return _failed(TransportError.UNAVAILABLE, "SkillHost is draining")
-        if execution.checkpoint is not None:
-            return _failed(
-                StartSkillExecutionError.skill_execution_start_failed,
-                "execution has a checkpoint and must use RestoreExecution",
-            )
-        definition = self.package.definition_for(execution.skill_ref)
-        if definition is None:
-            return _failed(
-                StartSkillExecutionError.skill_not_hosted,
-                f"Skill is not in package: {execution.skill_ref!r}",
-            )
-        identity = definition.metadata.skill_id
-        async with self._lock:
-            if execution.id in self._records:
-                return _failed(
-                    StartSkillExecutionError.skill_execution_already_exists,
-                    f"execution already started: {execution.id}",
-                )
-            if not self._can_reserve(definition):
-                return _failed(
-                    StartSkillExecutionError.skill_execution_start_failed,
-                    f"maximum_instances reached for {identity!r}",
-                )
-            self._active[identity] = self._active.get(identity, 0) + 1
-            context = PythonSkillContext(
-                execution,
-                self._session_id or "",
-                self._gateway,
-                self,
-                self._service_resolver,
-                self._entity_resolver,
-            )
-            record = _ExecutionRecord(
-                execution=execution,
-                definition=definition,
-                context=context,
-                state=SkillState.pending,
-                lock=asyncio.Lock(),
-            )
-            self._records[execution.id] = record
-        try:
-            record.instance = await self._invoke(definition.factory, context)
-            if not isinstance(record.instance, definition.skill_type):
-                await self._finish(execution.id, SkillState.failed)
-                return _failed(
-                    StartSkillExecutionError.skill_execution_start_failed,
-                    f"factory for {definition.skill_type!r} returned {type(record.instance)!r}",
-                )
-            await self._invoke(record.instance.on_start, execution.instruction)
-            async with self._lock:
-                if execution.id in self._records:
-                    record.state = SkillState.running
-                    run = getattr(record.instance, "run", None)
-                    if run is not None:
-                        record.task = asyncio.create_task(
-                            self._run_skill(record),
-                            name=f"rosa-skill-{execution.id}",
-                        )
-            return Result(value=None)
-        except asyncio.CancelledError:
-            await self._finish(execution.id, SkillState.failed)
-            raise
-        except Exception as error:
-            LOGGER.exception("Python Skill start failed: %s", execution.id)
-            await self._finish(execution.id, SkillState.failed)
-            return _failed(
-                StartSkillExecutionError.skill_execution_start_failed,
-                str(error),
-            )
+    def _execution_key(self, execution_id: str) -> HostedExecutionKey:
+        return HostedExecutionKey(
+            session_id=self._session_id or "",
+            execution_id=execution_id,
+        )
 
-    async def restore_execution(
-        self, session_id: str, execution: SkillExecution
-    ) -> Result[None, Any]:
-        """Restores a checkpointed execution into the paused state."""
-        session_error = self._validate_session(session_id)
-        if session_error is not None:
-            return session_error
+    def dispatch_command(self, command: SkillHostCommand) -> asyncio.Task[None]:
+        """Schedule a downward gateway command serialized per execution ID."""
+        execution_id = command.execution_id
+        previous = self._execution_tails.get(execution_id)
+
+        async def run_chained() -> None:
+            if previous is not None and not previous.done():
+                await asyncio.gather(previous, return_exceptions=True)
+            await self.handle_command(command)
+
+        task = asyncio.create_task(
+            run_chained(),
+            name=f"rosa-skill-cmd-{execution_id}-{command.sequence}",
+        )
+        self._command_tasks.add(task)
+        self._execution_tails[execution_id] = task
+
+        def cleanup_task(done_task: asyncio.Task[None]) -> None:
+            self._command_tasks.discard(done_task)
+            if self._execution_tails.get(execution_id) is done_task:
+                self._execution_tails.pop(execution_id, None)
+            if not done_task.cancelled():
+                error = done_task.exception()
+                if error is not None:
+                    LOGGER.error(
+                        "Unhandled error processing command %s for %s: %r",
+                        command.kind.name,
+                        execution_id,
+                        error,
+                    )
+
+        task.add_done_callback(cleanup_task)
+        return task
+
+    async def handle_command(self, command: SkillHostCommand) -> None:
+        """Execute one downward SkillHostCommand and report ack/hook failure."""
+        kind = command.kind
+        execution_id = command.execution_id
+        if kind is SkillHostCommandKind.start:
+            if command.execution is None:
+                await self._report_hook_failed(execution_id, "Start command missing execution")
+                return
+            await self.start_execution(command.execution)
+            return
+        if kind is SkillHostCommandKind.restore:
+            if command.execution is None:
+                await self._report_hook_failed(execution_id, "Restore command missing execution")
+                return
+            await self.restore_execution(command.execution)
+            return
+        if kind is SkillHostCommandKind.pause:
+            if command.pause_boundary is None:
+                await self._report_hook_failed(execution_id, "Pause command missing pause_boundary")
+                return
+            await self.pause_execution(execution_id, command.pause_boundary)
+            return
+        if kind is SkillHostCommandKind.resume:
+            await self.resume_execution(execution_id)
+            return
+        if kind is SkillHostCommandKind.stop:
+            if command.stop_mode is None:
+                await self._report_hook_failed(execution_id, "Stop command missing stop_mode")
+                return
+            await self.stop_execution(execution_id, command.stop_mode)
+            return
+        if kind is SkillHostCommandKind.e_stop:
+            if command.e_stop_outcome is None:
+                await self._report_hook_failed(execution_id, "EStop command missing e_stop_outcome")
+                return
+            await self.notify_e_stop(execution_id, command.e_stop_outcome)
+            return
+        if kind is SkillHostCommandKind.abort:
+            await self.abort_execution(execution_id)
+            return
+        LOGGER.warning("Ignoring unknown SkillHostCommandKind: %r", kind)
+
+    async def start_execution(self, execution: SkillExecution) -> None:
+        """Create a new local instance, invoke on_start, and call ack_start."""
+        execution_id = execution.execution_id
         if not self._accepting:
-            return _failed(
-                RestoreSkillExecutionError.skill_execution_restore_failed,
-                "SkillHost is draining",
+            await self._report_hook_failed(execution_id, "SkillHost is draining")
+            return
+        if execution.checkpoint is not None:
+            await self._report_hook_failed(
+                execution_id,
+                "execution has a checkpoint and must use Restore",
             )
+            return
         definition = self.package.definition_for(execution.skill_ref)
         if definition is None:
-            return _failed(
-                RestoreSkillExecutionError.skill_not_hosted,
+            await self._report_hook_failed(
+                execution_id,
                 f"Skill is not in package: {execution.skill_ref!r}",
             )
-        if not definition.metadata.supports_restore or execution.checkpoint is None:
-            return _failed(
-                RestoreSkillExecutionError.skill_execution_restore_failed,
-                "skill does not support restore or execution has no checkpoint",
-            )
-        identity = definition.metadata.skill_id
-        async with self._lock:
-            if execution.id in self._records:
-                return _failed(
-                    RestoreSkillExecutionError.skill_execution_already_exists,
-                    f"execution already exists: {execution.id}",
-                )
-            if not self._can_reserve(definition):
-                return _failed(
-                    RestoreSkillExecutionError.skill_execution_restore_failed,
-                    f"maximum_instances reached for {identity!r}",
-                )
-            self._active[identity] = self._active.get(identity, 0) + 1
-            context = PythonSkillContext(
-                execution,
-                self._session_id or "",
-                self._gateway,
-                self,
-                self._service_resolver,
-                self._entity_resolver,
-            )
-            record = _ExecutionRecord(
-                execution=execution,
-                definition=definition,
-                context=context,
-                state=SkillState.restoring,
-                lock=asyncio.Lock(),
-            )
-            self._records[execution.id] = record
+            return
+        identity = definition.metadata.skill_ref.skill_id
+        record_lock = asyncio.Lock()
+        await record_lock.acquire()
+        record: _ExecutionRecord | None = None
         try:
-            record.instance = await self._invoke(definition.factory, context)
+            async with self._lock:
+                if execution_id in self._records:
+                    LOGGER.warning("Ignoring duplicate Start command for %s", execution_id)
+                    return
+                if not self._can_reserve(definition):
+                    record_lock.release()
+                    await self._report_hook_failed(
+                        execution_id,
+                        f"max_concurrent_executions reached for {identity!r}",
+                    )
+                    return
+                self._active[identity] = self._active.get(identity, 0) + 1
+                context = PythonSkillContext(
+                    execution,
+                    self._session_id or "",
+                    self._gateway,
+                    self,
+                    self._service_resolver,
+                    self._entity_resolver,
+                )
+                record = _ExecutionRecord(
+                    execution=execution,
+                    definition=definition,
+                    context=context,
+                    state=SkillExecutionState.starting,
+                    lock=record_lock,
+                    control_claimed=True,
+                )
+                self._records[execution_id] = record
+        finally:
+            if record is None and record_lock.locked():
+                record_lock.release()
+
+        assert record is not None
+        try:
+            record.instance = await self._invoke(definition.factory, record.context)
             if not isinstance(record.instance, definition.skill_type):
                 raise TypeError(
                     f"factory for {definition.skill_type!r} returned {type(record.instance)!r}"
                 )
-            await self._invoke(
+            await self._invoke(record.instance.on_start, execution.instruction)
+            if record.terminal_claimed or record.terminal_state is not None:
+                if record.cleanup_requested and not record.cleanup_completed:
+                    await self._finish(
+                        execution_id,
+                        record.terminal_state or record.state,
+                        lock_held=True,
+                    )
+                return
+            try:
+                await self._gateway.ack_start(self._execution_key(execution_id))
+            except CallError as error:
+                LOGGER.error("SkillHostGateway.ack_start failed for %s: %r", execution_id, error)
+                await self._finish(execution_id, SkillExecutionState.failed, lock_held=True)
+                return
+            async with self._lock:
+                if (
+                    self._records.get(execution_id) is record
+                    and not record.terminal_claimed
+                    and record.terminal_state is None
+                    and record.e_stop_state is None
+                ):
+                    record.state = SkillExecutionState.running
+                    if callable(getattr(record.instance, "run", None)):
+                        record.task = asyncio.create_task(
+                            self._run_skill(record),
+                            name=f"rosa-skill-{execution_id}",
+                        )
+        except asyncio.CancelledError:
+            await self._finish(execution_id, SkillExecutionState.failed, lock_held=True)
+            raise
+        except Exception as error:
+            LOGGER.exception("Python Skill start failed: %s", execution_id)
+            await self._report_hook_failed(execution_id, str(error))
+            await self._finish(execution_id, SkillExecutionState.failed, lock_held=True)
+        finally:
+            await self._end_control(record)
+
+    async def restore_execution(self, execution: SkillExecution) -> None:
+        """Restore a checkpointed execution into Paused and call ack_restore."""
+        execution_id = execution.execution_id
+        if not self._accepting:
+            await self._report_hook_failed(execution_id, "SkillHost is draining")
+            return
+        definition = self.package.definition_for(execution.skill_ref)
+        if definition is None:
+            await self._report_hook_failed(
+                execution_id,
+                f"Skill is not in package: {execution.skill_ref!r}",
+            )
+            return
+        if not definition.metadata.supports_restore or execution.checkpoint is None:
+            await self._report_hook_failed(
+                execution_id,
+                "skill does not support restore or execution has no checkpoint",
+            )
+            return
+        identity = definition.metadata.skill_ref.skill_id
+        record_lock = asyncio.Lock()
+        await record_lock.acquire()
+        record: _ExecutionRecord | None = None
+        try:
+            async with self._lock:
+                if execution_id in self._records:
+                    LOGGER.warning("Ignoring duplicate Restore command for %s", execution_id)
+                    return
+                if not self._can_reserve(definition):
+                    record_lock.release()
+                    await self._report_hook_failed(
+                        execution_id,
+                        f"max_concurrent_executions reached for {identity!r}",
+                    )
+                    return
+                self._active[identity] = self._active.get(identity, 0) + 1
+                context = PythonSkillContext(
+                    execution,
+                    self._session_id or "",
+                    self._gateway,
+                    self,
+                    self._service_resolver,
+                    self._entity_resolver,
+                )
+                record = _ExecutionRecord(
+                    execution=execution,
+                    definition=definition,
+                    context=context,
+                    state=SkillExecutionState.restoring,
+                    lock=record_lock,
+                    control_claimed=True,
+                )
+                self._records[execution_id] = record
+        finally:
+            if record is None and record_lock.locked():
+                record_lock.release()
+
+        assert record is not None
+        try:
+            record.instance = await self._invoke(definition.factory, record.context)
+            if not isinstance(record.instance, definition.skill_type):
+                raise TypeError(
+                    f"factory for {definition.skill_type!r} returned {type(record.instance)!r}"
+                )
+            readiness = await self._invoke(
                 record.instance.on_restore,
                 execution.instruction,
                 execution.checkpoint,
             )
-            await self._set_state(execution.id, SkillState.paused)
-            return Result(value=None)
+            if record.terminal_claimed or record.terminal_state is not None:
+                if record.cleanup_requested and not record.cleanup_completed:
+                    await self._finish(
+                        execution_id,
+                        record.terminal_state or record.state,
+                        lock_held=True,
+                    )
+                return
+            if not isinstance(readiness, SkillResumeReadiness):
+                raise TypeError("on_restore must return a SkillResumeReadiness")
+            try:
+                await self._gateway.ack_restore(self._execution_key(execution_id), readiness)
+            except CallError as error:
+                LOGGER.error("SkillHostGateway.ack_restore failed for %s: %r", execution_id, error)
+                await self._finish(execution_id, SkillExecutionState.failed, lock_held=True)
+                return
+            async with self._lock:
+                if self._records.get(execution_id) is record:
+                    record.state = SkillExecutionState.paused
+                    record.pause_boundary = None
         except asyncio.CancelledError:
-            await self._finish(execution.id, SkillState.failed)
+            await self._finish(execution_id, SkillExecutionState.failed, lock_held=True)
             raise
         except Exception as error:
-            LOGGER.exception("Python Skill restore failed: %s", execution.id)
-            await self._finish(execution.id, SkillState.failed)
-            return _failed(
-                RestoreSkillExecutionError.skill_execution_restore_failed,
-                str(error),
-            )
-
-    async def pause_execution(self, session_id: str, execution_id: str) -> Result[int, Any]:
-        """Invoke the local pause hook and return its nanosecond allowance."""
-        invalid = self._validate_session(session_id)
-        if invalid is not None:
-            return invalid
-        record = await self._begin_control(execution_id, SkillState.running)
-        if isinstance(record, Result):
-            return record
-        instance = record.instance
-        assert instance is not None
-        try:
-            await self._set_state(execution_id, SkillState.pausing)
-            duration = await self._invoke(instance.on_pause)
-            return self._validate_duration(duration, "on_pause")
-        except asyncio.CancelledError:
-            await self._finish(execution_id, SkillState.failed, lock_held=True)
-            raise
-        except Exception as error:
-            LOGGER.exception("Python Skill pause failed: %s", execution_id)
-            await self._finish(execution_id, SkillState.failed, lock_held=True)
-            return _failed(
-                ControlSkillExecutionError.skill_execution_control_failed,
-                str(error),
-            )
+            LOGGER.exception("Python Skill restore failed: %s", execution_id)
+            await self._report_hook_failed(execution_id, str(error))
+            await self._finish(execution_id, SkillExecutionState.failed, lock_held=True)
         finally:
             await self._end_control(record)
 
-    async def resume_execution(self, session_id: str, execution_id: str) -> Result[None, Any]:
-        """Invoke the local resume hook for a paused execution."""
-        invalid = self._validate_session(session_id)
-        if invalid is not None:
-            return invalid
-        record = await self._begin_control(execution_id, SkillState.paused)
-        if isinstance(record, Result):
-            return record
+    async def pause_execution(self, execution_id: str, boundary: SkillPauseBoundary) -> None:
+        """Invoke on_pause with urgency escalation and WorkUnit advancement."""
+        if not isinstance(boundary, SkillPauseBoundary):
+            await self._report_hook_failed(execution_id, "invalid pause boundary")
+            return
+        record = await self._try_begin_control(
+            execution_id,
+            SkillExecutionState.running,
+            SkillExecutionState.pausing,
+            SkillExecutionState.paused,
+            wait_for_pause_report=(boundary is SkillPauseBoundary.work_unit),
+        )
+        if record is None:
+            return
+        instance = record.instance
+        assert instance is not None
+        try:
+            async with self._lock:
+                if record.state is SkillExecutionState.pausing:
+                    if (
+                        record.pause_boundary is not None
+                        and boundary.value >= record.pause_boundary.value
+                    ):
+                        LOGGER.warning(
+                            "Ignoring non-escalating Pause(%s) while already Pausing(%s) for %s",
+                            boundary.name,
+                            record.pause_boundary.name,
+                            execution_id,
+                        )
+                        return
+                elif record.state is SkillExecutionState.paused:
+                    if (
+                        boundary is not SkillPauseBoundary.work_unit
+                        or record.e_stop_state is not None
+                        or record.pause_boundary is None
+                        or record.pause_boundary is SkillPauseBoundary.work_unit
+                    ):
+                        LOGGER.warning(
+                            "Ignoring invalid Pause(%s) while Paused(%s) for %s",
+                            boundary.name,
+                            record.pause_boundary.name
+                            if record.pause_boundary is not None
+                            else "none",
+                            execution_id,
+                        )
+                        return
+                record.state = SkillExecutionState.pausing
+                record.pause_boundary = boundary
+                record.pause_epoch += 1
+            await self._invoke(instance.on_pause, boundary)
+            if record.cleanup_requested and not record.cleanup_completed:
+                await self._finish(
+                    execution_id,
+                    record.terminal_state or record.state,
+                    lock_held=True,
+                )
+        except asyncio.CancelledError:
+            await self._finish(execution_id, SkillExecutionState.failed, lock_held=True)
+            raise
+        except Exception as error:
+            LOGGER.exception("Python Skill pause failed: %s", execution_id)
+            await self._report_hook_failed(execution_id, str(error))
+            await self._finish(execution_id, SkillExecutionState.failed, lock_held=True)
+        finally:
+            await self._end_control(record)
+
+    async def resume_execution(self, execution_id: str) -> None:
+        """Invoke on_resume for a paused execution and call ack_resume."""
+        record = await self._try_begin_control(
+            execution_id,
+            SkillExecutionState.paused,
+            wait_for_pause_report=True,
+        )
+        if record is None:
+            return
         instance = record.instance
         assert instance is not None
         try:
             async with self._lock:
                 record.e_stop_state = None
-            await self._set_state(execution_id, SkillState.resuming)
+                record.pause_boundary = None
+                record.state = SkillExecutionState.resuming
+                record.pause_epoch += 1
             await self._invoke(instance.on_resume)
-            await self._set_state(execution_id, SkillState.running)
-            if record.task is None and callable(getattr(instance, "run", None)):
-                record.task = asyncio.create_task(
-                    self._run_skill(record),
-                    name=f"rosa-skill-{execution_id}",
-                )
-            return Result(value=None)
+            if record.terminal_claimed or record.terminal_state is not None:
+                if record.cleanup_requested and not record.cleanup_completed:
+                    await self._finish(
+                        execution_id,
+                        record.terminal_state or record.state,
+                        lock_held=True,
+                    )
+                return
+            try:
+                await self._gateway.ack_resume(self._execution_key(execution_id))
+            except CallError as error:
+                LOGGER.error("SkillHostGateway.ack_resume failed for %s: %r", execution_id, error)
+                await self._finish(execution_id, SkillExecutionState.failed, lock_held=True)
+                return
+            async with self._lock:
+                if (
+                    self._records.get(execution_id) is record
+                    and not record.terminal_claimed
+                    and record.terminal_state is None
+                    and record.e_stop_state is None
+                ):
+                    record.state = SkillExecutionState.running
+                    if record.task is None and callable(getattr(instance, "run", None)):
+                        record.task = asyncio.create_task(
+                            self._run_skill(record),
+                            name=f"rosa-skill-{execution_id}",
+                        )
         except asyncio.CancelledError:
-            await self._finish(execution_id, SkillState.failed, lock_held=True)
+            await self._finish(execution_id, SkillExecutionState.failed, lock_held=True)
             raise
         except Exception as error:
             LOGGER.exception("Python Skill resume failed: %s", execution_id)
-            await self._finish(execution_id, SkillState.failed, lock_held=True)
-            return _failed(
-                ControlSkillExecutionError.skill_execution_control_failed,
-                str(error),
-            )
+            await self._report_hook_failed(execution_id, str(error))
+            await self._finish(execution_id, SkillExecutionState.failed, lock_held=True)
         finally:
             await self._end_control(record)
 
-    async def stop_execution(self, session_id: str, execution_id: str) -> Result[int, Any]:
-        """Invoke the local stop hook and return its nanosecond allowance."""
-        invalid = self._validate_session(session_id)
-        if invalid is not None:
-            return invalid
-        record = await self._begin_control(
+    async def stop_execution(self, execution_id: str, mode: SkillStopMode) -> None:
+        """Invoke on_stop with mode escalation from Graceful to Immediate."""
+        if not isinstance(mode, SkillStopMode):
+            await self._report_hook_failed(execution_id, "invalid stop mode")
+            return
+        record = await self._try_begin_control(
             execution_id,
-            SkillState.running,
-            SkillState.paused,
-            SkillState.failed,
+            *_NON_TERMINAL_STATES,
+            SkillExecutionState.failed,
         )
-        if isinstance(record, Result):
-            return record
+        if record is None:
+            return
         instance = record.instance
         assert instance is not None
         try:
             if (
-                record.terminal_state is SkillState.failed
+                record.terminal_state is SkillExecutionState.failed
                 and record.cleanup_requested
                 and not record.cleanup_completed
             ):
-                duration = self._validate_duration(await self._invoke(instance.on_stop), "on_stop")
-                if duration.error is not None:
-                    return duration
-                cleaned = await self._finish(
+                await self._invoke(instance.on_stop, mode)
+                await self._finish(
                     execution_id,
-                    SkillState.failed,
+                    SkillExecutionState.failed,
                     lock_held=True,
                 )
-                if not cleaned:
-                    return _failed(
-                        ControlSkillExecutionError.skill_execution_control_failed,
-                        record.cleanup_error or "Skill cleanup failed; retry is available",
+                return
+            async with self._lock:
+                if (
+                    record.state is SkillExecutionState.stopping
+                    and record.stop_mode is not None
+                    and mode.value >= record.stop_mode.value
+                ):
+                    LOGGER.warning(
+                        "Ignoring non-escalating Stop(%s) while already Stopping(%s) for %s",
+                        mode.name,
+                        record.stop_mode.name,
+                        execution_id,
                     )
-                return duration
-            await self._set_state(execution_id, SkillState.stopping)
-            duration = await self._invoke(instance.on_stop)
-            return self._validate_duration(duration, "on_stop")
+                    return
+                record.state = SkillExecutionState.stopping
+                record.stop_mode = mode
+                record.pause_boundary = None
+                record.e_stop_state = None
+                record.pause_epoch += 1
+            await self._invoke(instance.on_stop, mode)
+            if record.cleanup_requested and not record.cleanup_completed:
+                await self._finish(
+                    execution_id,
+                    record.terminal_state or record.state,
+                    lock_held=True,
+                )
         except asyncio.CancelledError:
-            await self._finish(execution_id, SkillState.failed, lock_held=True)
+            await self._finish(execution_id, SkillExecutionState.failed, lock_held=True)
             raise
         except Exception as error:
             LOGGER.exception("Python Skill stop failed: %s", execution_id)
-            await self._finish(execution_id, SkillState.failed, lock_held=True)
-            return _failed(
-                ControlSkillExecutionError.skill_execution_control_failed,
-                str(error),
-            )
+            await self._report_hook_failed(execution_id, str(error))
+            await self._finish(execution_id, SkillExecutionState.failed, lock_held=True)
         finally:
             await self._end_control(record)
 
-    async def notify_e_stop(
-        self, session_id: str, execution_id: str, action: EStopAction
-    ) -> Result[None, Any]:
-        """Invoke the emergency-stop hook after the scheduler transition."""
-        invalid = self._validate_session(session_id)
-        if invalid is not None:
-            return invalid
-        if not isinstance(action, EStopAction):
-            return _failed(TransportError.INVALID_ARGUMENT, "invalid E-Stop action")
-        record = await self._begin_control(
-            execution_id,
-            SkillState.pending,
-            SkillState.restoring,
-            SkillState.running,
-            SkillState.pausing,
-            SkillState.paused,
-            SkillState.resuming,
-            SkillState.stopping,
-        )
-        if isinstance(record, Result):
-            return record
+    async def notify_e_stop(self, execution_id: str, outcome: SkillEStopOutcome) -> None:
+        """Invoke on_e_stop after the scheduler transition and call ack_e_stop."""
+        if not isinstance(outcome, SkillEStopOutcome):
+            await self._report_hook_failed(execution_id, "invalid E-Stop outcome")
+            return
+        record = await self._try_begin_control(execution_id, *_NON_TERMINAL_STATES)
+        if record is None:
+            return
         instance = record.instance
         assert instance is not None
-        target_state = SkillState.paused if action is EStopAction.paused else SkillState.stopped
+        target_state = (
+            SkillExecutionState.paused
+            if outcome is SkillEStopOutcome.paused
+            else SkillExecutionState.stopped
+        )
         async with self._lock:
             record.e_stop_state = target_state
             record.state = target_state
-        hook_error: Exception | None = None
+            record.pause_boundary = None
+            record.stop_mode = None
+            record.pause_epoch += 1
         try:
-            await self._invoke(instance.on_e_stop, action)
+            readiness = await self._invoke(instance.on_e_stop, outcome)
+            if record.terminal_claimed or record.terminal_state is not None:
+                if record.cleanup_requested and not record.cleanup_completed:
+                    await self._finish(
+                        execution_id,
+                        record.terminal_state or record.state,
+                        lock_held=True,
+                    )
+                return
+            if readiness is not None and not isinstance(readiness, SkillResumeReadiness):
+                raise TypeError("on_e_stop must return Optional[SkillResumeReadiness]")
+            ack_readiness = readiness if outcome is SkillEStopOutcome.paused else None
+            try:
+                await self._gateway.ack_e_stop(self._execution_key(execution_id), ack_readiness)
+            except CallError as error:
+                LOGGER.error("SkillHostGateway.ack_e_stop failed for %s: %r", execution_id, error)
+                if outcome is SkillEStopOutcome.stopped:
+                    await self._finish(execution_id, SkillExecutionState.stopped, lock_held=True)
+                return
+            if outcome is SkillEStopOutcome.stopped:
+                await self._finish(
+                    execution_id,
+                    SkillExecutionState.stopped,
+                    lock_held=True,
+                )
         except asyncio.CancelledError:
             raise
         except Exception as error:
-            hook_error = error
             LOGGER.exception("Python Skill E-Stop hook failed: %s", execution_id)
+            await self._report_hook_failed(execution_id, str(error))
+            if outcome is SkillEStopOutcome.paused:
+                await self._finish(execution_id, SkillExecutionState.failed, lock_held=True)
+            else:
+                await self._finish(execution_id, SkillExecutionState.stopped, lock_held=True)
         finally:
-            # E-Stop changes execution state but must retain this process-local
-            # instance and its blackboard/context for the same execution.
-            await self._set_state(execution_id, target_state)
             await self._end_control(record)
-        if hook_error is not None:
-            return _failed(
-                ControlSkillExecutionError.skill_execution_control_failed,
-                str(hook_error),
-            )
-        return Result(value=None)
+
+    async def abort_execution(self, execution_id: str) -> None:
+        """Dispose the hosted execution instance after forced termination (idempotent)."""
+        async with self._lock:
+            record = self._records.get(execution_id)
+            if record is None:
+                return
+            record.terminal_claimed = True
+            if record.terminal_state is None:
+                record.terminal_state = SkillExecutionState.stopped
+            record.state = record.terminal_state
+        await self._finish(
+            execution_id,
+            record.terminal_state or SkillExecutionState.stopped,
+            wait_for_control=True,
+        )
+
+    async def abort_all(self) -> None:
+        """Abort all local executions and pending commands without contacting the gateway."""
+        self.begin_drain()
+        for task in tuple(self._command_tasks):
+            if not task.done():
+                task.cancel()
+        if self._command_tasks:
+            await asyncio.gather(*tuple(self._command_tasks), return_exceptions=True)
+        for execution_id in tuple(self._records.keys()):
+            await self.abort_execution(execution_id)
+        if self._cleanup_tasks:
+            await asyncio.gather(*tuple(self._cleanup_tasks), return_exceptions=True)
 
     async def close(self, *, cancel_running: bool = False) -> Result[None, RuntimeFailure]:
         """Stop accepting work and release local Skill resources."""
@@ -666,6 +964,15 @@ class SkillHostService:
     async def _close(self, *, cancel_running: bool = False) -> Result[None, RuntimeFailure]:
         """Stop accepting work and optionally cancel local tasks during shutdown."""
         self.begin_drain()
+        if self._command_tasks:
+            await asyncio.gather(*tuple(self._command_tasks), return_exceptions=True)
+        inflight = [
+            record.terminal_inflight
+            for record in tuple(self._records.values())
+            if record.terminal_inflight is not None and not record.terminal_inflight.is_set()
+        ]
+        if inflight:
+            await asyncio.gather(*(event.wait() for event in inflight), return_exceptions=True)
         if cancel_running:
             records = tuple(self._records.values())
             tasks = [record.task for record in records if record.task]
@@ -679,23 +986,23 @@ class SkillHostService:
             if tasks:
                 await asyncio.gather(*tasks, return_exceptions=True)
             for record in records:
-                if self._records.get(record.execution.id) is not record:
+                if self._records.get(record.execution.execution_id) is not record:
                     continue
                 try:
-                    result = await self._report_task_cancellation(
+                    await self._report_task_cancellation(
                         record,
                         failure_message="Python SkillHost is shutting down",
                     )
-                    if result is not None and result.error is not None:
-                        LOGGER.error(
-                            "Behavior rejected shutdown terminal report for %s: %r",
-                            record.execution.id,
-                            result.error,
-                        )
+                except CallError as error:
+                    LOGGER.error(
+                        "Behavior rejected shutdown terminal report for %s: %r",
+                        record.execution.execution_id,
+                        error.failure,
+                    )
                 except Exception:
                     LOGGER.exception(
                         "failed to report canceled execution %s",
-                        record.execution.id,
+                        record.execution.execution_id,
                     )
         if self._cleanup_tasks:
             await asyncio.gather(*tuple(self._cleanup_tasks), return_exceptions=True)
@@ -703,7 +1010,7 @@ class SkillHostService:
             if record.terminal_state is None and record.e_stop_state is None:
                 continue
             await self._finish(
-                record.execution.id,
+                record.execution.execution_id,
                 record.terminal_state or record.e_stop_state or record.state,
                 wait_for_control=True,
             )
@@ -717,59 +1024,82 @@ class SkillHostService:
             )
         return Result()
 
-    def _validate_session(self, session_id: str) -> Result[Any, Any] | None:
-        if self._session_id is None or session_id != self._session_id:
-            return _failed(
-                SkillHostSessionError.skill_host_session_not_found,
-                "invalid Behavior SkillHost session",
+    async def _report_hook_failed(self, execution_id: str, diagnostic_message: str) -> None:
+        try:
+            await self._gateway.report_hook_failed(
+                self._execution_key(execution_id),
+                diagnostic_message,
             )
-        return None
+        except CallError as error:
+            LOGGER.error(
+                "SkillHostGateway.report_hook_failed failed for %s: %r",
+                execution_id,
+                error.failure,
+            )
+        except Exception:
+            LOGGER.exception("Failed to send report_hook_failed for %s", execution_id)
 
     def _can_reserve(self, definition: SkillDefinition) -> bool:
-        """Apply the current cross-version maximum_instances rule locally."""
-        skill_id = definition.metadata.skill_id
+        """Apply the cross-version max_concurrent_executions rule locally."""
+        skill_id = definition.metadata.skill_ref.skill_id
         active_records = tuple(
             record
             for record in self._records.values()
-            if record.definition.metadata.skill_id == skill_id
+            if record.definition.metadata.skill_ref.skill_id == skill_id
         )
         resulting_count = len(active_records) + 1
-        limits = [definition.metadata.maximum_instances or 1]
+        limits = [definition.metadata.max_concurrent_executions]
         limits.extend(
-            record.definition.metadata.maximum_instances or 1 for record in active_records
+            record.definition.metadata.max_concurrent_executions for record in active_records
         )
         return all(resulting_count <= limit for limit in limits)
 
-    async def _begin_control(
-        self, execution_id: str, *allowed: SkillState
-    ) -> _ExecutionRecord | Result[Any, Any]:
+    async def _try_begin_control(
+        self,
+        execution_id: str,
+        *allowed: SkillExecutionState,
+        wait_for_pause_report: bool = False,
+    ) -> _ExecutionRecord | None:
         async with self._lock:
             record = self._records.get(execution_id)
             if record is None:
-                return _failed(
-                    ControlSkillExecutionError.skill_execution_not_found,
-                    f"execution not found: {execution_id}",
-                )
+                LOGGER.debug("Ignoring control command for unknown execution %s", execution_id)
+                return None
         if record.lock is None:
-            return _failed(
-                ControlSkillExecutionError.skill_execution_control_failed,
-                f"execution has no control lock: {execution_id}",
-            )
+            return None
         await record.lock.acquire()
         try:
+            if wait_for_pause_report:
+                while True:
+                    async with self._lock:
+                        inflight = (
+                            record.pause_report_inflight
+                            if self._records.get(execution_id) is record
+                            else None
+                        )
+                    if inflight is None or inflight.is_set():
+                        break
+                    await inflight.wait()
             async with self._lock:
                 if self._records.get(execution_id) is not record:
                     record.lock.release()
-                    return _failed(
-                        ControlSkillExecutionError.skill_execution_not_found,
-                        f"execution not found: {execution_id}",
+                    return None
+                cleanup_retry = (
+                    record.terminal_state is SkillExecutionState.failed
+                    and record.cleanup_requested
+                    and not record.cleanup_completed
+                    and SkillExecutionState.failed in allowed
+                )
+                if not cleanup_retry and (
+                    record.terminal_claimed or record.control_claimed or record.state not in allowed
+                ):
+                    LOGGER.debug(
+                        "Ignoring control command for execution %s in state %s",
+                        execution_id,
+                        record.state.name,
                     )
-                if record.terminal_claimed or record.control_claimed or record.state not in allowed:
                     record.lock.release()
-                    return _failed(
-                        ControlSkillExecutionError.invalid_skill_execution_state,
-                        f"execution {execution_id} is in {record.state.name}",
-                    )
+                    return None
                 record.control_claimed = True
         except asyncio.CancelledError:
             if record.lock.locked():
@@ -777,83 +1107,238 @@ class SkillHostService:
             raise
         return record
 
-    def _inactive_error(self, execution_id: str) -> Result[Any, Any] | None:
-        record = self._records.get(execution_id)
-        if (
+    @staticmethod
+    def _is_terminal_record(record: _ExecutionRecord | None) -> bool:
+        return (
             record is None
-            or record.e_stop_state is not None
             or record.terminal_claimed
             or record.terminal_state is not None
-        ):
-            return _failed(
-                SkillReportingError.skill_execution_already_terminated,
+            or record.e_stop_state is SkillExecutionState.stopped
+        )
+
+    def _ensure_reporting_state(self, execution_id: str, operation: str) -> _ExecutionRecord:
+        record = self._records.get(execution_id)
+        if self._is_terminal_record(record):
+            raise _call_error(
+                SkillReportingError.already_terminal,
                 f"execution is terminal: {execution_id}",
             )
-        return None
+        assert record is not None
+        if not self._is_reporting_state_allowed(record, operation):
+            raise _call_error(
+                SkillReportingError.invalid_state,
+                f"{operation} is not allowed in state {record.state.name}: {execution_id}",
+            )
+        return record
+
+    @staticmethod
+    def _is_reporting_state_allowed(record: _ExecutionRecord, operation: str) -> bool:
+        state = record.state
+        if operation == "report_progress":
+            if record.e_stop_state is not None:
+                return False
+            if state in (
+                SkillExecutionState.starting,
+                SkillExecutionState.running,
+                SkillExecutionState.resuming,
+            ):
+                return True
+            if state is SkillExecutionState.pausing:
+                return record.pause_boundary is not SkillPauseBoundary.immediate
+            if state is SkillExecutionState.stopping:
+                return record.stop_mode is SkillStopMode.graceful
+            return False
+        if operation == "report_checkpoint":
+            if record.e_stop_state is not None:
+                return False
+            if state in (
+                SkillExecutionState.starting,
+                SkillExecutionState.running,
+                SkillExecutionState.pausing,
+                SkillExecutionState.resuming,
+            ):
+                return True
+            if state is SkillExecutionState.stopping:
+                return record.stop_mode is SkillStopMode.graceful
+            return False
+        if operation == "report_paused":
+            return record.e_stop_state is None and state is SkillExecutionState.pausing
+        if operation in ("require_resume_intervention", "clear_resume_intervention"):
+            return state is SkillExecutionState.paused
+        return False
+
+    def _ensure_child_control_state(self, execution_id: str, operation: str) -> _ExecutionRecord:
+        record = self._records.get(execution_id)
+        if self._is_terminal_record(record):
+            raise _call_error(
+                SkillExecutionError.already_terminal,
+                f"execution is terminal: {execution_id}",
+            )
+        assert record is not None
+        if not self._is_child_control_state_allowed(record, operation):
+            raise _call_error(
+                SkillExecutionError.invalid_state,
+                f"{operation} is not allowed in state {record.state.name}: {execution_id}",
+            )
+        return record
+
+    @staticmethod
+    def _is_child_control_state_allowed(record: _ExecutionRecord, operation: str) -> bool:
+        if record.e_stop_state is not None:
+            return False
+        state = record.state
+        if operation == "start_child":
+            if state in (
+                SkillExecutionState.starting,
+                SkillExecutionState.running,
+                SkillExecutionState.resuming,
+            ):
+                return True
+            if state is SkillExecutionState.pausing:
+                return record.pause_boundary is not SkillPauseBoundary.immediate
+            if state is SkillExecutionState.stopping:
+                return record.stop_mode is SkillStopMode.graceful
+            return False
+        if operation == "pause_child":
+            if state in (
+                SkillExecutionState.starting,
+                SkillExecutionState.running,
+                SkillExecutionState.resuming,
+                SkillExecutionState.pausing,
+            ):
+                return True
+            if state is SkillExecutionState.stopping:
+                return record.stop_mode is SkillStopMode.graceful
+            return False
+        if operation == "resume_child":
+            return state in (
+                SkillExecutionState.starting,
+                SkillExecutionState.running,
+                SkillExecutionState.resuming,
+            )
+        if operation == "stop_child":
+            return state in (
+                SkillExecutionState.starting,
+                SkillExecutionState.running,
+                SkillExecutionState.resuming,
+                SkillExecutionState.pausing,
+                SkillExecutionState.stopping,
+            )
+        return False
+
+    async def _begin_report_paused(self, execution_id: str) -> tuple[_ExecutionRecord, int]:
+        async with self._lock:
+            record = self._ensure_reporting_state(execution_id, "report_paused")
+            if record.pause_report_inflight is None or record.pause_report_inflight.is_set():
+                record.pause_report_inflight = asyncio.Event()
+            record.pause_report_count += 1
+            return record, record.pause_epoch
+
+    async def _complete_report_paused(
+        self,
+        execution_id: str,
+        record: _ExecutionRecord,
+        epoch: int,
+    ) -> None:
+        async with self._lock:
+            if (
+                self._records.get(execution_id) is record
+                and record.state is SkillExecutionState.pausing
+                and record.pause_epoch == epoch
+                and not record.terminal_claimed
+                and record.terminal_state is None
+                and record.e_stop_state is None
+            ):
+                record.state = SkillExecutionState.paused
+
+    async def _end_report_paused(self, record: _ExecutionRecord) -> None:
+        async with self._lock:
+            record.pause_report_count = max(0, record.pause_report_count - 1)
+            if record.pause_report_count == 0 and record.pause_report_inflight is not None:
+                record.pause_report_inflight.set()
+                record.pause_report_inflight = None
 
     async def _claim_terminal(
         self,
         execution_id: str,
         *,
-        wait_for_control: bool,
-        allow_failure_during_control: bool = False,
-    ) -> _ExecutionRecord | Result[Any, Any]:
-        """Claims the one terminal report slot before contacting Behavior."""
+        report_kind: str,
+    ) -> _ExecutionRecord:
+        """Claim the one terminal report slot before contacting Behavior."""
         async with self._lock:
             record = self._records.get(execution_id)
-            if record is None or record.terminal_claimed or record.terminal_state is not None:
-                return _failed(
-                    SkillReportingError.skill_execution_already_terminated,
+            if self._is_terminal_record(record):
+                raise _call_error(
+                    SkillReportingError.already_terminal,
                     f"execution is terminal: {execution_id}",
                 )
-            failure_state_during_control = record.state in {
-                SkillState.running,
-                SkillState.pausing,
-                SkillState.paused,
-                SkillState.resuming,
-                SkillState.stopping,
-            }
-            if (
-                wait_for_control
-                and record.control_claimed
-                and not (allow_failure_during_control and failure_state_during_control)
-            ):
-                return _failed(
-                    SkillReportingError.skill_execution_already_terminated,
-                    f"execution has an in-flight control: {execution_id}",
+            assert record is not None
+            state = record.state
+            if report_kind == "succeeded":
+                allowed = record.e_stop_state is None and (
+                    state
+                    in (
+                        SkillExecutionState.starting,
+                        SkillExecutionState.running,
+                        SkillExecutionState.resuming,
+                    )
+                    or (
+                        state is SkillExecutionState.pausing
+                        and record.pause_boundary is not SkillPauseBoundary.immediate
+                    )
+                    or (
+                        state is SkillExecutionState.stopping
+                        and record.stop_mode is SkillStopMode.graceful
+                    )
+                )
+            elif report_kind == "failed":
+                allowed = state in (
+                    SkillExecutionState.starting,
+                    SkillExecutionState.restoring,
+                    SkillExecutionState.running,
+                    SkillExecutionState.pausing,
+                    SkillExecutionState.paused,
+                    SkillExecutionState.resuming,
+                ) or (
+                    state is SkillExecutionState.stopping
+                    and record.stop_mode is SkillStopMode.graceful
+                )
+            elif report_kind == "stopped":
+                allowed = record.e_stop_state is None and state is SkillExecutionState.stopping
+            else:
+                allowed = False
+            if not allowed:
+                raise _call_error(
+                    SkillReportingError.invalid_state,
+                    f"report_{report_kind} is not allowed in state {state.name}: {execution_id}",
                 )
             record.claimed_from_state = record.state
             record.terminal_claimed = True
+            record.terminal_inflight = asyncio.Event()
             return record
 
     async def _end_control(self, record: _ExecutionRecord) -> None:
-        """Releases the control slot and the per-execution hook lock."""
+        """Release the control slot and the per-execution hook lock."""
         async with self._lock:
-            if self._records.get(record.execution.id) is record:
+            if self._records.get(record.execution.execution_id) is record:
                 record.control_claimed = False
         if record.lock is not None and record.lock.locked():
             record.lock.release()
 
     async def _release_terminal(self, record: _ExecutionRecord) -> None:
-        """Releases a failed terminal report so the caller may retry it."""
+        """Release a failed terminal report so the caller may retry it."""
         async with self._lock:
-            if self._records.get(record.execution.id) is not record:
+            if self._records.get(record.execution.execution_id) is not record:
                 return
             if not record.terminal_claimed:
                 return
             record.terminal_claimed = False
             record.state = record.claimed_from_state
 
-    async def _set_state(self, execution_id: str, state: SkillState) -> None:
-        async with self._lock:
-            record = self._records.get(execution_id)
-            if record is not None:
-                record.state = state
-
     async def _finish(
         self,
         execution_id: str,
-        state: SkillState,
+        state: SkillExecutionState,
         *,
         lock_held: bool = False,
         wait_for_control: bool = True,
@@ -904,7 +1389,7 @@ class SkillHostService:
             async with self._lock:
                 if self._records.get(execution_id) is record:
                     self._records.pop(execution_id)
-                    identity = record.definition.metadata.skill_id
+                    identity = record.definition.metadata.skill_ref.skill_id
                     count = self._active.get(identity, 0) - 1
                     if count > 0:
                         self._active[identity] = count
@@ -923,99 +1408,112 @@ class SkillHostService:
             await record.lock.acquire()
             try:
                 await self._finish(
-                    record.execution.id,
+                    record.execution.execution_id,
                     record.terminal_state or record.state,
                     lock_held=True,
                 )
             finally:
                 record.lock.release()
 
+    async def _build_failure_document(
+        self,
+        record: _ExecutionRecord,
+        error: BaseException,
+        fallback_message: str,
+    ) -> str:
+        failure_factory = record.definition.failure_factory
+        if failure_factory is not None:
+            failure_doc = await self._invoke(failure_factory, error)
+            if isinstance(failure_doc, str):
+                return failure_doc
+            LOGGER.error(
+                "failure_factory for %s returned %r; using the default failure document",
+                record.execution.execution_id,
+                type(failure_doc),
+            )
+        return json.dumps({"code": 1, "message": fallback_message})
+
     async def _report_task_cancellation(
         self,
         record: _ExecutionRecord,
         *,
         failure_message: str = "Python Skill run task was cancelled",
-    ) -> Result[None, Any] | None:
+    ) -> None:
         """Report cancellation as Stopped during stop, otherwise as Failed."""
         async with self._lock:
             if (
-                self._records.get(record.execution.id) is not record
+                self._records.get(record.execution.execution_id) is not record
                 or record.terminal_claimed
                 or record.terminal_state is not None
             ):
-                return None
+                return
             if record.e_stop_state is not None:
-                return None
-            stopping = record.state is SkillState.stopping
+                return
+            stopping = record.state is SkillExecutionState.stopping
         if stopping:
-            return await record.context.report_stopped()
-        return await record.context.report_failed(
-            json.dumps({"code": 1, "message": failure_message})
-        )
+            await record.context.report_stopped()
+        else:
+            failure_doc = await self._build_failure_document(
+                record,
+                asyncio.CancelledError(failure_message),
+                failure_message,
+            )
+            await record.context.report_failed(failure_doc)
 
     async def _run_skill(self, record: _ExecutionRecord) -> None:
         run = getattr(record.instance, "run")
+        execution_id = record.execution.execution_id
         try:
             await self._invoke(run)
             if record.e_stop_state is not None:
                 record.task = None
                 return
-            if record.state is SkillState.stopping:
-                result = await record.context.report_stopped()
-                if result.error is not None:
+            if record.state is SkillExecutionState.stopping:
+                try:
+                    await record.context.report_stopped()
+                except CallError as error:
                     LOGGER.error(
                         "Behavior rejected stop report for %s: %r",
-                        record.execution.id,
-                        result.error,
+                        execution_id,
+                        error.failure,
                     )
         except asyncio.CancelledError:
             if record.e_stop_state is not None:
                 record.task = None
-            if self._records.get(record.execution.id) is record:
+            if self._records.get(execution_id) is record:
                 try:
-                    result = await self._report_task_cancellation(record)
-                    if result is not None and result.error is not None:
-                        LOGGER.error(
-                            "Behavior rejected cancellation report for %s: %r",
-                            record.execution.id,
-                            result.error,
-                        )
+                    await self._report_task_cancellation(record)
+                except CallError as error:
+                    LOGGER.error(
+                        "Behavior rejected cancellation report for %s: %r",
+                        execution_id,
+                        error.failure,
+                    )
                 except Exception:
                     LOGGER.exception(
                         "could not report canceled Python Skill task %s",
-                        record.execution.id,
+                        execution_id,
                     )
             raise
         except Exception as error:
             if record.e_stop_state is not None:
                 record.task = None
                 return
-            LOGGER.exception("Python Skill task failed: %s", record.execution.id)
-            failure_factory = record.definition.failure_factory
+            LOGGER.exception("Python Skill task failed: %s", execution_id)
             try:
-                if failure_factory is not None:
-                    failure = await self._invoke(failure_factory, error)
-                    if not isinstance(failure, str):
-                        LOGGER.error(
-                            "failure_factory for %s returned %r; using the "
-                            "default failure document",
-                            record.execution.id,
-                            type(failure),
-                        )
-                        failure = json.dumps({"code": 1, "message": str(error)})
-                else:
-                    failure = json.dumps({"code": 1, "message": str(error)})
-                result = await record.context.report_failed(failure)
-                if result.error is not None:
+                failure_doc = await self._build_failure_document(record, error, str(error))
+                try:
+                    await record.context.report_failed(failure_doc)
+                except CallError as report_error:
                     LOGGER.error(
                         "Behavior rejected failure report for %s: %r",
-                        record.execution.id,
-                        result.error,
+                        execution_id,
+                        report_error.failure,
                     )
             except Exception:
                 LOGGER.exception(
                     "could not report failed Python Skill task %s",
-                    record.execution.id,
+                    execution_id,
                 )
 
     async def _invoke(self, callback: Any, *args: Any) -> Any:
@@ -1025,15 +1523,6 @@ class SkillHostService:
         if inspect.isawaitable(value):
             return await value
         return value
-
-    @staticmethod
-    def _validate_duration(value: Any, hook: str) -> Result[int, Any]:
-        if type(value) is not int or value < 0:
-            return _failed(
-                ControlSkillExecutionError.skill_execution_control_failed,
-                f"{hook} must return a non-negative nanosecond integer",
-            )
-        return Result(value=value)
 
     async def _close_instance(self, instance: Any | None) -> None:
         if instance is None:

@@ -7,8 +7,8 @@ import inspect
 import socket
 from typing import Any, TYPE_CHECKING
 
-from rosa import Failure, Result
 from rosa.runtime.hosting import ServiceHost, ServicePublication
+from rosa.runtime.result import Failure, Result
 from rosa.runtime.runtime_common import (
     LOGGER,
     RuntimeFailure,
@@ -175,7 +175,9 @@ class RuntimeHostingMixin:
         if server is not None:
             stopped_server = await call_external(
                 "gRPC server stop",
-                lambda: server.stop(0),
+                lambda: (
+                    server.close() if callable(getattr(server, "close", None)) else server.stop(0)
+                ),
                 RuntimeFailure.CLOSE_FAILED,
             )
             if stopped_server.error is not None:
@@ -337,7 +339,7 @@ class RuntimeHostingMixin:
             try:
                 closed_session = await call_registry(
                     "CloseSession",
-                    lambda: clients.registrar_client.proxy.close_session(session_id),
+                    lambda: clients.registrar_client.close_session(session_id),
                 )
             except asyncio.CancelledError:
                 raise
@@ -395,7 +397,7 @@ class RuntimeHostingMixin:
                         "ROSA Runtime has no Registry client",
                     )
                 )
-            proxy = self._clients.registrar_client.proxy
+            proxy = self._clients.registrar_client
             async with self._registry_lock:
                 session_result = await self.ensure_registry_session_locked()
                 if session_result.error is not None:
@@ -448,7 +450,11 @@ class RuntimeHostingMixin:
         if server is not None and not lease._server_stopped:
             stopped_server = await call_external(
                 "gRPC server stop",
-                lambda: server.stop(grace_seconds),
+                lambda: (
+                    server.close()
+                    if callable(getattr(server, "close", None))
+                    else server.stop(grace_seconds)
+                ),
                 RuntimeFailure.CLOSE_FAILED,
             )
             if stopped_server.error is not None:

@@ -1,24 +1,38 @@
-"""Generated gRPC bindings for the C++ Behavior services and Python SkillHost."""
+"""Generated gRPC bindings for the C++ Behavior services."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from rosa import Failure, Result
-from rosa.behavior.skill_catalog import SkillCatalog
-from rosa.behavior.internal.skill_host import SkillHost
-from rosa.behavior.internal.skill_execution_gateway import SkillExecutionGateway
-from rosa.behavior.internal.skill_registry import SkillRegistry
-from rosa.behavior.workflow_scheduler import WorkflowScheduler
-from rosa.behavior.workflow_store import WorkflowStore
-from rosa.behavior.system.skill_scheduler import SkillScheduler
+from rosa.behavior._internal.skill_host_gateway import SkillHostGateway
+from rosa.remote import ServiceBinding as RemoteServiceBinding
 from rosa.runtime.bindings import (
     BindingCatalog,
     BindingFailure,
-    ImplementationBinding,
     ServiceBinding,
 )
+from rosa.runtime.result import Failure, Result
 from rosa.service.service_types import ServiceKey
+
+
+def _internal_remote_binding(
+    interface: type[Any],
+    client_cls: type[Any],
+    servicer_cls: type[Any] | None = None,
+) -> RemoteServiceBinding[Any]:
+    return RemoteServiceBinding(
+        interface,
+        client_cls.METADATA,
+        create_client=client_cls,
+        create_routed_client=lambda resolver, scope=None: client_cls(resolver).with_route_scope(
+            scope or {}
+        ),
+        register_to=(
+            (lambda server, impl: servicer_cls(impl).register_to(server))
+            if servicer_cls is not None
+            else None
+        ),
+    )
 
 
 def add_behavior_bindings(
@@ -40,81 +54,59 @@ def add_behavior_bindings(
                 "behavior_instance must be explicit and non-empty",
             )
         )
-    from rosa.behavior.internal.skill_catalog_proxy import SkillCatalogClient
-    from rosa.behavior.internal.skill_execution_gateway_proxy import (
-        SkillExecutionGatewayClient,
+    from rosa.behavior._internal.skill_catalog_binding import SKILL_CATALOG_BINDING
+    from rosa.behavior._internal.skill_host_gateway_client import SkillHostGatewayClient
+    from rosa.behavior._internal.skill_host_gateway_servicer import SkillHostGatewayServicer
+    from rosa.behavior._internal.skill_scheduler_binding import SKILL_SCHEDULER_BINDING
+    from rosa.behavior._internal.workflow_scheduler_binding import WORKFLOW_SCHEDULER_BINDING
+    from rosa.behavior._internal.workflow_store_binding import WORKFLOW_STORE_BINDING
+
+    host_gateway_binding = _internal_remote_binding(
+        SkillHostGateway,
+        SkillHostGatewayClient,
+        SkillHostGatewayServicer,
     )
-    from rosa.behavior.internal.skill_registry_proxy import SkillRegistryClient
-    from rosa.behavior.internal.workflow_scheduler_proxy import WorkflowSchedulerClient
-    from rosa.behavior.internal.workflow_store_proxy import WorkflowStoreClient
-    from rosa.behavior.system.internal.skill_scheduler_proxy import SkillSchedulerClient
 
     bindings: tuple[ServiceBinding[Any], ...] = (
-        ServiceBinding(
-            interface=SkillRegistry,
+        ServiceBinding.from_remote(
+            host_gateway_binding,
             key=ServiceKey(
                 ns="behavior.grpc",
-                name="SkillRegistry",
+                name="SkillHostGateway",
                 instance=behavior_instance,
             ),
-            contract_version="1",
-            protocol_fqn="rosa.behavior.grpc.SkillRegistry",
-            grpc_proxy_factory=SkillRegistryClient,
         ),
-        ServiceBinding(
-            interface=SkillExecutionGateway,
-            key=ServiceKey(
-                ns="behavior.grpc",
-                name="SkillExecutionGateway",
-                instance=behavior_instance,
-            ),
-            contract_version="1",
-            protocol_fqn="rosa.behavior.grpc.SkillExecutionGateway",
-            grpc_proxy_factory=SkillExecutionGatewayClient,
-        ),
-        ServiceBinding(
-            interface=SkillCatalog,
+        ServiceBinding.from_remote(
+            SKILL_CATALOG_BINDING,
             key=ServiceKey(
                 ns="behavior.grpc",
                 name="SkillCatalog",
                 instance=behavior_instance,
             ),
-            contract_version="1",
-            protocol_fqn="rosa.behavior.grpc.SkillCatalog",
-            grpc_proxy_factory=SkillCatalogClient,
         ),
-        ServiceBinding(
-            interface=WorkflowScheduler,
+        ServiceBinding.from_remote(
+            WORKFLOW_SCHEDULER_BINDING,
             key=ServiceKey(
                 ns="behavior.grpc",
                 name="WorkflowScheduler",
                 instance=behavior_instance,
             ),
-            contract_version="1",
-            protocol_fqn="rosa.behavior.grpc.WorkflowScheduler",
-            grpc_proxy_factory=WorkflowSchedulerClient,
         ),
-        ServiceBinding(
-            interface=SkillScheduler,
+        ServiceBinding.from_remote(
+            SKILL_SCHEDULER_BINDING,
             key=ServiceKey(
-                ns="behavior.system.grpc",
+                ns="behavior.grpc",
                 name="SkillScheduler",
                 instance=behavior_instance,
             ),
-            contract_version="1",
-            protocol_fqn="rosa.behavior.system.grpc.SkillScheduler",
-            grpc_proxy_factory=SkillSchedulerClient,
         ),
-        ServiceBinding(
-            interface=WorkflowStore,
+        ServiceBinding.from_remote(
+            WORKFLOW_STORE_BINDING,
             key=ServiceKey(
                 ns="behavior.grpc",
                 name="WorkflowStore",
                 instance=behavior_instance,
             ),
-            contract_version="1",
-            protocol_fqn="rosa.behavior.grpc.WorkflowStore",
-            grpc_proxy_factory=WorkflowStoreClient,
         ),
     )
     for binding in bindings:
@@ -126,35 +118,3 @@ def add_behavior_bindings(
         if added.error is not None:
             return added
     return Result()
-
-
-def add_skill_host_service_binding(
-    catalog: BindingCatalog,
-    provider_id: str,
-) -> Result[None, BindingFailure]:
-    """Add the local Python SkillHost server and implementation factory."""
-    from rosa.behavior.internal.skill_host_proxy import SkillHostClient
-    from rosa.behavior.internal.skill_host_servicer import (
-        SkillHostServicer,
-        add_skill_host_to_server,
-    )
-    from rosa.behavior.runtime.skill_host_service import SkillHostService
-
-    binding = ServiceBinding(
-        interface=SkillHost,
-        key=ServiceKey(ns="behavior.grpc", name="SkillHost", instance=provider_id),
-        contract_version="1",
-        protocol_fqn="rosa.behavior.grpc.SkillHost",
-        grpc_proxy_factory=SkillHostClient,
-        servicer_factory=SkillHostServicer,
-        add_servicer=add_skill_host_to_server,
-    )
-    added = catalog.add_service(binding)
-    if added.error is not None:
-        return added
-    implementation = ImplementationBinding(
-        implementation=SkillHostService,
-        interface=SkillHost,
-        factory=lambda host: host,
-    )
-    return catalog.add_implementation(implementation)

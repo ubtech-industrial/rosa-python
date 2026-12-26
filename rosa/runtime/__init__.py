@@ -23,6 +23,12 @@ from rosa.runtime.hosting import (
     ServiceHost,
     ServicePublication,
 )
+from rosa.runtime.interceptors import (
+    LoggingClientInterceptor,
+    LoggingServerInterceptor,
+)
+from rosa.runtime.resolver import RegistryTargetResolver
+from rosa.runtime.result import Failure, Result
 
 __all__ = [
     "BorrowedIceoryx2Publication",
@@ -32,8 +38,13 @@ __all__ = [
     "BindingCatalog",
     "DirectProxyFactory",
     "EntityBinding",
+    "Failure",
     "GrpcProxyFactory",
     "ImplementationBinding",
+    "LoggingClientInterceptor",
+    "LoggingServerInterceptor",
+    "RegistryTargetResolver",
+    "Result",
     "RosaRuntime",
     "RuntimeConfig",
     "RuntimeFailure",
